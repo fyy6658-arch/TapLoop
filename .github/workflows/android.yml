@@ -1,0 +1,40 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and verify
+        env:
+          KEY_DATA: ${{ secrets.TAPLOOP_KEY_BASE64 }}
+          STORE_PASS: ${{ secrets.TAPLOOP_PASSWORD }}
+        run: |
+          export KEYSTORE="$RUNNER_TEMP/signing.p12"
+          if [ -n "$KEY_DATA" ]; then
+            printf '%s' "$KEY_DATA" | base64 -d > "$KEYSTORE"
+          else
+            export STORE_PASS="$(openssl rand -hex 24)"
+            keytool -genkeypair -keystore "$KEYSTORE" -storepass:env STORE_PASS -alias taploop -keyalg RSA -validity 10000 -dname CN=TapLoop
+            echo "::warning::Temporary key. Reinstall required for other signatures."
+          fi
+          bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TapLoop
+          path: TapLoop.apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.0.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" TapLoop.apk --target "$GITHUB_SHA" --generate-notes

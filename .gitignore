@@ -1,0 +1,6 @@
+out/
+*.apk
+*.idsig
+*.jks
+*.p12
+*.pass
