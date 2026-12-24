@@ -3,6 +3,7 @@ import android.accessibilityservice.*;
 import android.content.*;
 import android.content.res.Configuration;
 import android.graphics.*;
+import android.hardware.display.DisplayManager;
 import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.view.*;
@@ -31,21 +32,80 @@ public class Loop extends AccessibilityService {
     final String[] names={"½×","1×","2×","5×"};
     JSONArray taps=new JSONArray();
     boolean registered;
-    BroadcastReceiver lock=new BroadcastReceiver(){
-        public void onReceive(Context c,Intent i){
-            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))hide();
-            else restoreBar();
+    // Playback stop() clears main; wake-up work must survive it.
+    final Handler wake=new Handler(Looper.getMainLooper());
+    final Runnable checkWindow=this::restoreBar;
+    int attempts;
+    long attachUntil;
+    boolean sleeping;
+    final DisplayManager.DisplayListener displayListener=new DisplayManager.DisplayListener(){
+        public void onDisplayAdded(int id){}
+        public void onDisplayRemoved(int id){}
+        public void onDisplayChanged(int id){
+            if(id!=Display.DEFAULT_DISPLAY || live!=Loop.this)return;
+            if(!interactive())sleep();
+            else if(sleeping || missing())queueRestore(90);
         }
     };
+    BroadcastReceiver lock=new BroadcastReceiver(){
+        public void onReceive(Context c,Intent i){
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))sleep();
+            else {attempts=0;queueRestore(75);}
+        }
+    };
+    boolean interactive(){return getSystemService(PowerManager.class).isInteractive();}
     boolean unlocked(){
-        return getSystemService(PowerManager.class).isInteractive() &&
-            !getSystemService(android.app.KeyguardManager.class).isKeyguardLocked();
+        return interactive() && !getSystemService(android.app.KeyguardManager.class).isKeyguardLocked();
+    }
+    boolean missing(){
+        return bar==null || !bar.isAttachedToWindow() || bar.getVisibility()!=View.VISIBLE;
+    }
+    void queueRestore(long delay){
+        wake.removeCallbacks(checkWindow);
+        if(live==this && prefs.getBoolean("toolbar",true))wake.postDelayed(checkWindow,delay);
+    }
+    void sleep(){
+        sleeping=true;attempts=0;
+        wake.removeCallbacks(checkWindow);
+        if(mode!=0)stop();
+        if(bar!=null)bar.setVisibility(View.GONE);
+        // Uptime-based check does not wake a suspended device.
+        queueRestore(1500);
     }
     void restoreBar(){
-        if(live==this && prefs.getBoolean("toolbar",true) && unlocked())show();
+        wake.removeCallbacks(checkWindow);
+        if(live!=this)return;
+        boolean wanted=prefs.getBoolean("toolbar",true);
+        boolean exists=bar!=null;
+        boolean attached=exists && bar.isAttachedToWindow();
+        boolean shown=attached && bar.getVisibility()==View.VISIBLE;
+        ToolbarRecovery.Action action=ToolbarRecovery.decide(true,wanted,unlocked(),
+            exists,attached,shown,SystemClock.uptimeMillis()<attachUntil);
+        switch(action){
+            case REMOVE: hide();return;
+            case HIDE:
+                sleeping=true;
+                if(mode!=0)stop();
+                if(bar!=null)bar.setVisibility(View.GONE);
+                queueRestore(interactive()?ToolbarRecovery.delay(attempts++):5000);
+                return;
+            case READY:
+                sleeping=false;attempts=0;return;
+            case REVEAL:
+                bar.setVisibility(View.VISIBLE);
+                render();break;
+            case REBUILD:
+                hide();show();break;
+            case CREATE:
+                show();break;
+            case WAIT: break;
+        }
+        sleeping=false;
+        queueRestore(ToolbarRecovery.delay(attempts++));
     }
     void visible(boolean wanted){
         prefs.edit().putBoolean("toolbar",wanted).apply();
+        attempts=0;wake.removeCallbacks(checkWindow);
         if(wanted)restoreBar();else hide();
     }
     protected void onServiceConnected(){
@@ -59,6 +119,7 @@ public class Loop extends AccessibilityService {
         if(!registered){
             if(Build.VERSION.SDK_INT>=33)registerReceiver(lock,filter,Context.RECEIVER_NOT_EXPORTED);
             else registerReceiver(lock,filter);
+            getSystemService(DisplayManager.class).registerDisplayListener(displayListener,wake);
             registered=true;
         }
         live=this;
@@ -66,7 +127,12 @@ public class Loop extends AccessibilityService {
     }
     void detach(){
         if(live==this)live=null;
-        if(registered){unregisterReceiver(lock);registered=false;}
+        if(registered){
+            unregisterReceiver(lock);
+            getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
+            registered=false;
+        }
+        wake.removeCallbacksAndMessages(null);
         feedback.removeCallbacksAndMessages(null);
         hide();
     }
@@ -106,6 +172,10 @@ public class Loop extends AccessibilityService {
         }catch(RuntimeException unavailable){return "";}
     }
     public void onAccessibilityEvent(AccessibilityEvent e){
+        if(live!=this)return;
+        if((sleeping || missing()) && prefs.getBoolean("toolbar",true) && unlocked()){
+            if(sleeping || SystemClock.uptimeMillis()>=attachUntil)queueRestore(0);
+        }
         if(e.getPackageName()==null)return;
         String next=e.getPackageName().toString();
         if(next.equals(getPackageName()) && !Home.class.getName().contentEquals(String.valueOf(e.getClassName())))return;
@@ -126,7 +196,7 @@ public class Loop extends AccessibilityService {
     }
     public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
-        if(bar!=null){hide();restoreBar();}
+        if(live==this){hide();queueRestore(140);}
     }
     final Handler feedback=new Handler(Looper.getMainLooper());
     void tip(String s){
@@ -205,8 +275,15 @@ public class Loop extends AccessibilityService {
             prefs.edit().remove("t").remove("p").remove("s").remove("next").apply();load();render();confirm=0;
         });
         button("×",32,v->visible(false)).setTextSize(23);
+        bar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){if(v==bar)attachUntil=0;}
+            public void onViewDetachedFromWindow(View v){
+                if(v==bar && live==Loop.this)queueRestore(250);
+            }
+        });
+        attachUntil=SystemClock.uptimeMillis()+900;
         try{wm.addView(bar,pos);render();}
-        catch(WindowManager.BadTokenException gone){bar=null;}
+        catch(WindowManager.BadTokenException | WindowManager.InvalidDisplayException gone){bar=null;}
     }
     void render(){
         if(bar==null)return;
@@ -231,7 +308,7 @@ public class Loop extends AccessibilityService {
     }
     void hide(){
         stop();
-        if(bar!=null){removeOverlay(bar);bar=null;}
+        if(bar!=null){View old=bar;bar=null;removeOverlay(old);}
     }
     void finishRecording(){
         if(mode==1 && taps.length()>0){
