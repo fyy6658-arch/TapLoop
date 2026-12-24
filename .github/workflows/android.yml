@@ -20,7 +20,8 @@ jobs:
           fi
       - name: Test pause and resume
         run: |
-          javac -d out/test src/Playback.java test/PlaybackTest.java
+          javac -d out/test src/Playback.java src/Board.java test/*.java
+          java -ea -cp out/test app.ying.taploop.BoardTest
           java -ea -cp out/test app.ying.taploop.PlaybackTest
       - name: Build and verify
         env:
@@ -43,4 +44,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v1.2.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" TapLoop.apk --target "$GITHUB_SHA" --generate-notes
+        run: gh release create "v1.3.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" TapLoop.apk --target "$GITHUB_SHA" --generate-notes

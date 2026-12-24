@@ -18,7 +18,8 @@ public class Loop extends AccessibilityService {
     WindowManager.LayoutParams pos,cover;
     LinearLayout bar;
     View layer;
-    TextView rec,play,speed,clear;
+    TextView rec,play,speed,clear,merge;
+    Merge session;
     SharedPreferences prefs;
     String current="",target="",screen="";
     final Playback cursor=new Playback();
@@ -75,6 +76,10 @@ public class Loop extends AccessibilityService {
         String next=e.getPackageName().toString();
         if(next.equals(getPackageName()) && !Home.class.getName().contentEquals(String.valueOf(e.getClassName())))return;
         if(mode==0)return;
+        if(mode==3){
+            if(session!=null && !session.game.equals(next))session.safe();
+            return;
+        }
         if(!target.equals(next)){
             current=foreground();
             if(!target.equals(current)){stop();tip("前台已变，请切回游戏");}
@@ -109,12 +114,22 @@ public class Loop extends AccessibilityService {
             FLAG_NOT_FOCUSABLE|flags,PixelFormat.TRANSLUCENT);
         p.gravity=Gravity.LEFT|Gravity.TOP;return p;
     }
+    void toggleMerge(){
+        if(mode==3){stop();tip("已停止");return;}
+        if(mode!=0){tip("请先停止");return;}
+        if(Build.VERSION.SDK_INT<30){tip("需安卓11+");return;}
+        String game=foreground();
+        if(game.isEmpty() || game.equals(getPackageName())){tip("请打开游戏");return;}
+        confirm=0;mode=3;
+        session=new Merge(this,game);
+        render();session.later(300);
+    }
     void show(){
         if(bar!=null)return;
         bar=new LinearLayout(this);
         GradientDrawable bg=new GradientDrawable();bg.setColor(0xf016333b);bg.setCornerRadius(dp(18));bar.setBackground(bg);
         pos=params(-2,-2,0);pos.y=dp(72);
-        TextView drag=button("⋮⋮",34,null);
+        TextView drag=button("⋮⋮",29,null);
         drag.setOnTouchListener((v,e)->{
             if(e.getAction()==0){downX=e.getRawX()-pos.x;downY=e.getRawY()-pos.y;}
             if(e.getAction()==2){
@@ -147,25 +162,33 @@ public class Loop extends AccessibilityService {
                 return true;
             }
         });
-        speed=button("",44,v->{rate=(rate+1)%4;prefs.edit().putInt("r",rate).apply();render();});
+        merge=button("合成",54,v->toggleMerge());
+        speed=button("",39,v->{rate=(rate+1)%4;prefs.edit().putInt("r",rate).apply();render();});
         clear=button("清除",48,v->{
             if(mode!=0)return;
             long now=SystemClock.uptimeMillis();
             if(now>confirm){confirm=now+2200;tip("再点一次清除记录");return;}
             prefs.edit().remove("t").remove("p").remove("s").remove("next").apply();load();render();confirm=0;
         });
-        button("×",38,v->hide()).setTextSize(23);
+        button("×",32,v->hide()).setTextSize(23);
         wm.addView(bar,pos);render();
     }
     void render(){
         if(bar==null)return;
         feedback.removeCallbacksAndMessages(null);
+        merge.setText(mode==3?"停止":"合成");
+        merge.setTextColor(mode==3?0xffffad9c:0xffffd582);
+        merge.setEnabled(mode==0||mode==3);
+        merge.setAlpha(merge.isEnabled()?1:.35f);
+        play.setEnabled(mode!=3);rec.setEnabled(mode!=3);
+        speed.setEnabled(mode!=3);speed.setAlpha(mode==3?.35f:1);
         rec.setSingleLine(true);
         rec.setText(mode==1?"完成 "+taps.length():taps.length()==0?"录制":"重录 "+taps.length());
         rec.setTextSize(taps.length()>=100?12:14);
         rec.setTextColor(mode==1?0xffffad9c:0xffffffff);
         play.setText(mode==2?"暂停":mode==0&&cursor.paused?"继续":"播放");play.setTextColor(mode==2?0xffffad9c:0xff76f3d6);
-        rec.setAlpha(mode==2?.35f:1);play.setAlpha(mode==1||taps.length()==0?.4f:1);
+        rec.setAlpha(mode==2?.35f:1);play.setAlpha(mode==3||mode==1||taps.length()==0?.4f:1);
+        if(mode==3)rec.setText("识别中");
         clear.setAlpha(mode==0?1:.35f);speed.setText(names[rate]);
     }
     void hide(){stop();if(bar!=null){wm.removeViewImmediate(bar);bar=null;}}
@@ -178,6 +201,7 @@ public class Loop extends AccessibilityService {
     }
     void stop(){
         main.removeCallbacksAndMessages(null);busy=false;
+        if(session!=null){session.close();session=null;}
         if(mode==2){
             cursor.pause();
             prefs.edit().putInt("next",cursor.next).apply();
