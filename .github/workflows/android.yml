@@ -4,12 +4,18 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   apk:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        copy: [1, 2]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -23,25 +29,27 @@ jobs:
           javac -d out/test src/Playback.java src/Board.java test/*.java
           java -ea -cp out/test app.ying.taploop.BoardTest
           java -ea -cp out/test app.ying.taploop.PlaybackTest
-      - name: Build and verify
+      - name: Sign with permanent TapLoop key
         env:
-          KEY_DATA: ${{ secrets.TAPLOOP_KEY_BASE64 }}
+          TAPLOOP_KEY: ${{ secrets.TAPLOOP_SIGNING_KEY_PKCS8 }}
           STORE_PASS: ${{ secrets.TAPLOOP_PASSWORD }}
-        run: |
-          export KEYSTORE="$RUNNER_TEMP/signing.p12"
-          if [ -n "$KEY_DATA" ]; then
-            printf '%s' "$KEY_DATA" | base64 -d > "$KEYSTORE"
-          else
-            export STORE_PASS="$(openssl rand -hex 24)"
-            keytool -genkeypair -keystore "$KEYSTORE" -storepass:env STORE_PASS -alias taploop -keyalg RSA -validity 10000 -dname CN=TapLoop
-            echo "::warning::Temporary key. Reinstall required for other signatures."
-          fi
-          bash build.sh
+        run: bash sign-release.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: TapLoop
-          path: TapLoop.apk
-      - name: Publish
+          name: TapLoop-${{ matrix.copy }}
+          path: |
+            TapLoop.apk
+            TapLoop.crt
+  publish:
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: cmp TapLoop-1/TapLoop.crt TapLoop-2/TapLoop.crt
+      - name: Publish verified build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v1.3.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" TapLoop.apk --target "$GITHUB_SHA" --generate-notes
+        run: |
+          gh release create "v1.3.1-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" TapLoop-1/TapLoop.apk TapLoop-1/TapLoop.crt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes

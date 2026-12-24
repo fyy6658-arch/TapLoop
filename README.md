@@ -15,4 +15,4 @@ Android 8 及以上。无网络权限，使用无障碍悬浮窗与手势模拟�
 ## 构建
 在 JDK 17、Android SDK 35、Build Tools 35.0.0、zip 环境下设置 ANDROID_HOME、KEYSTORE、STORE_PASS 后执行 bash build.sh。密钥库使用单个私钥，密钥密码与库密码一致。
 
-推送到 main 自动构建并发布 APK。若要保持更新签名一致，请在首次发布前设置 Actions Secrets 中的 TAPLOOP_KEY_BASE64（签名库的 Base64）和 TAPLOOP_PASSWORD。未设置时每次生成临时密钥，跨签名安装需要先卸载，原记录会丢失。
+自 1.3.1 起，main 分支发布使用固定签名。私钥和密码分别保存在 Actions Secrets 的 TAPLOOP_SIGNING_KEY_PKCS8 和 TAPLOOP_PASSWORD 中。凭据缺失或校验失败会阻止发布。旧版 1.3 的临时签名无法沿用，首次迁移需要卸载旧版，原录制和设置随之清除。请保留这两个 Secret。

@@ -35,14 +35,12 @@ public class Home extends Activity {
             if(Loop.live==null) startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             else { Loop.live.show(); moveTaskToBack(true); }
         });
-        line("智能合成    ·    安卓 11 及以上",19,ink);
-        line("竖屏打开 7 列 9 行棋盘，工具条放到棋盘上方。点「合成」自动配对拖动，再点「停止」。仅合成时截屏，本机识别，不保存或上传画面。可能误配，请留意操作。",15,soft);
         line("01    进入游戏后点「录制」",19,ink);
         line("拖动 ⋮⋮ 移开工具条。依次轻点需要跳过和确认的位置，点「完成」。录制时每次轻点都会在游戏中执行一次。",15,soft);
         line("02    点「播放」开始循环",19,ink);
         line("同一按钮可暂停、继续。重录旁的数字是已保存的点击数。点倍速切换速度。单点默认每 0.5 秒一次，多点按录制节奏重复。",15,soft);
         line("03    使用后点 × 关闭工具条",19,ink);
-        line("无障碍服务需要获取窗口内容权限，用于核对前台应用并模拟操作。仅本机保存最近一组坐标、时间和应用包名。请勿在输入密码或支付时录制。",15,soft);
+        line("无障碍服务需要获取窗口内容权限，仅核对前台应用包名并模拟点击。仅本机保存最近一组坐标、时间和应用包名。请勿在输入密码或支付时录制。",15,soft);
         Button off=new Button(this); off.setText("关闭无障碍服务");
         body.addView(off); off.setOnClickListener(v->{if(Loop.live!=null){Loop.live.hide();Loop.live.disableSelf();} start.postDelayed(this::refresh,500);});
     }

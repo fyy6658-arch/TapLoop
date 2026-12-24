@@ -4,3 +4,7 @@ out/
 *.jks
 *.p12
 *.pass
+
+*.p8
+*.key
+*.keystore
