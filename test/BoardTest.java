@@ -41,7 +41,7 @@ public final class BoardTest {
         assert stuck.inspect(new Board(a.clone()))==MergeTracker.Result.DRAG;
         for(int w:new int[]{713,1080,1260,1440}){
             int h=Math.round(1536f*w/713);
-            for(int i=0;i<56;i++){
+            for(int i=0;i<Board.N;i++){
                 assert Math.abs(b.screenX(i,w)*713f/w-Board.x(i))<1;
                 assert Math.abs(b.screenY(i,h)*1536f/h-b.y(i))<1;
             }
@@ -52,7 +52,25 @@ public final class BoardTest {
         for(int n=0;n<3;n++)assert tracker.inspect(done)==MergeTracker.Result.RETRY;
         assert tracker.inspect(done)==MergeTracker.Result.EMPTY && tracker.count==1;
         tile(a,58,0x27bd45);
-        assert new Board(a).from<0;
+        Board unlocked=new Board(a.clone());
+        assert unlocked.from==37 && unlocked.to==58;
+        assert unlocked.confirm(new Board(a.clone()));
+        int[] locked=a.clone();
+        for(int y=24;y<44;y++)for(int x=-40;x<=40;x++)
+            locked[(unlocked.y(58)+y)*713+Board.x(58)+x]=0xb99574;
+        Board sealed=new Board(locked);
+        assert !sealed.open[58] && sealed.from<0;
+        assert !sealed.confirm(unlocked);
+        assert new Board(a.clone()).open[58];
+        int[] jump=a.clone();
+        for(int v=-39;v<40;v++)for(int u=-36;u<36;u++){
+            int k=(unlocked.y(58)+v)*713+Board.x(58)+u;
+            jump[k]=a[k-9*713];
+            if(u*u+v*v<50)jump[k]=0xffffff;
+        }
+        Board detailed=new Board(jump);
+        assert detailed.distance(37,58)>=17;
+        assert detailed.paired[37][58];
         int[] missed=a.clone();
         tile(missed,37,0x1d94ee);tile(missed,9,0x1d94ee);
         assert !new Board(missed).changedAfter(b);

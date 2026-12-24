@@ -2,12 +2,12 @@ package app.ying.taploop;
 
 // All coordinates below are in a 713-pixel-wide portrait frame.
 final class Board {
-    static final int W=713;
+    static final int W=713, N=7*9;
     final int[] pixels;
-    final boolean[][] paired=new boolean[56][56];
+    final boolean[][] paired=new boolean[N][N];
     final int top;
-    final boolean[] open=new boolean[63], timed=new boolean[63];
-    final int[] ink=new int[63];
+    final boolean[] open=new boolean[N], timed=new boolean[N];
+    final int[] ink=new int[N];
     int from=-1,to=-1;
     int extraFrom=-1,extraTo=-1;
     // Use the actual scaled height, including rounding, for the vertical axis.
@@ -22,7 +22,7 @@ final class Board {
         paired[Math.min(i,j)][Math.max(i,j)]=false;
         if(!((from==i && to==j)||(from==j && to==i)))return;
         from=to=-1;
-        for(int a=0;a<56;a++)for(int c=a+1;c<56;c++)if(paired[a][c]){
+        for(int a=0;a<N;a++)for(int c=a+1;c<N;c++)if(paired[a][c]){
             from=timed[a]?c:a;to=timed[a]?a:c;return;
         }
     }
@@ -30,7 +30,7 @@ final class Board {
     void planExtra(Board old){
         extraFrom=extraTo=-1;
         if(old==null || from<0 || difference(old,from)>10 || difference(old,to)>10 || timed[to] || gap(from,to)>3 || Math.abs(old.top-top)>1)return;
-        for(int i=0;i<56;i++)for(int j=i+1;j<56;j++){
+        for(int i=0;i<N;i++)for(int j=i+1;j<N;j++){
             if(!paired[i][j] || !old.paired[i][j] || gap(i,j)>3)continue;
             if(timed[i]||timed[j]||old.timed[i]||old.timed[j])continue;
             if(gap(i,from)<2||gap(i,to)<2||gap(j,from)<2||gap(j,to)<2)continue;
@@ -77,12 +77,14 @@ final class Board {
         return found;
     }
     void classify(int i){
-        int wood=0,bolt=0,badge=0,detail=0;
+        int wood=0,bolt=0,badge=0,detail=0,reward=0,coin=0;
         for(int u=-39;u<=39;u+=2)for(int v=-39;v<=41;v+=2){
             int c=cell(i,u,v);
             if(v>=27 && r(c)<206 && g(c)<170 && b(c)<145 &&
                 r(c)>g(c)+16 && g(c)>b(c)+12)wood++;
-            if(u>=19 && v>=19 && r(c)>235 && g(c)>190 && b(c)<135)bolt++;
+            if(u>=19 && v>=19 && r(c)>198 && g(c)>157 && b(c)<116 && g(c)-b(c)>85)bolt++;
+            if(u>=17 && v<=-15 && g(c)>r(c)+36 && g(c)>b(c)+5 && b(c)>90)reward++;
+            if(u>=19 && v>=19 && r(c)>220 && g(c)>180 && b(c)<100)coin++;
             if(u>=23 && v<=-23 && r(c)<120 && g(c)<115 && b(c)<105)badge++;
             if(Math.abs(u)<=31 && Math.abs(v)<=31 && !sand(c)){
                 ink[i]++;
@@ -90,7 +92,66 @@ final class Board {
             }
         }
         timed[i]=badge>=26;
-        open[i]=wood<235 && bolt<45 && ink[i]>155 && detail>25;
+        open[i]=wood<282 && bolt<53 && !(reward>35 && coin>12)
+                && ink[i]>120 && detail>20 && !shutter(i);
+    }
+    // Full-cell wooden shutters have many parallel slats. Brown objects do not.
+    boolean shutter(int i){
+        int jumps=0,woodRows=0,last=0;
+        for(int v=-38;v<=38;v++){
+            int total=0,n=0;
+            for(int u=-36;u<=36;u+=3){
+                int c=cell(i,u,v),rg=r(c)-g(c),gb=g(c)-b(c);
+                total+=r(c);
+                if(r(c)>135 && r(c)<245 && rg>24 && rg<67 && gb>22 && gb<62)n++;
+            }
+            if(n>=16)woodRows++;
+            if(v>-38 && Math.abs(total-last)>150)jumps++;
+            last=total;
+        }
+        return jumps>=32 && woodRows>=40;
+    }
+    // A compact color signature rejects unrelated pieces before alignment.
+    final int[] palette=new int[N];
+    void summarize(int i){
+        int red=0,green=0,blue=0,n=0;
+        for(int v=-30;v<=30;v+=5)for(int u=-30;u<=30;u+=5){
+            int c=cell(i,u,v);
+            if(sand(c)||glint(c))continue;
+            red+=r(c);green+=g(c);blue+=b(c);n++;
+        }
+        if(n>0)palette[i]=((red/n)<<16)|((green/n)<<8)|(blue/n);
+    }
+    static boolean glint(int c){return r(c)>242 && g(c)>239 && b(c)>231;}
+    // Fallback for animation: align silhouettes, local colors and edge directions.
+    // Ignore small white highlights and keep badges outside the sampled circle.
+    double refine(int i,int j){
+        if(delta(palette[i],palette[j])>25)return 999;
+        double result=999;
+        for(int sx=-3;sx<=3;sx+=3)for(int sy=-9;sy<=9;sy+=3){
+            int n=0,wrong=0,outline=0,error=0,edges=0,agree=0;
+            for(int y=-32;y<=32;y+=4)for(int x=-32;x<=32;x+=4){
+                if(x*x+y*y>1030)continue;
+                int a=cell(i,x,y),z=cell(j,x+sx,y+sy);
+                if((sand(a)&&sand(z))||glint(a)||glint(z))continue;
+                if(sand(a)!=sand(z))outline++;
+                int d=delta(a,z);
+                error+=Math.min(60,d);n++;
+                if(d>40)wrong++;
+                int ax=r(a)+g(a)+b(a),zx=r(z)+g(z)+b(z);
+                for(int dir=0;dir<2;dir++){
+                    int u=x+(dir==0?4:0),v=y+(dir==0?0:4);
+                    int c=cell(i,u,v),e=cell(j,u+sx,v+sy);
+                    int da=ax-r(c)-g(c)-b(c),dz=zx-r(e)-g(e)-b(e);
+                    if(Math.abs(da)>84 || Math.abs(dz)>84){
+                        edges++;if(da*dz>0 && Math.min(Math.abs(da),Math.abs(dz))>26)agree++;
+                    }
+                }
+            }
+            if(n>=38 && edges>=10 && agree*100>=edges*52 && outline*100<=n*17 &&
+                wrong*100<=n*22 && error<18*n)result=Math.min(result,error/(double)n);
+        }
+        return result;
     }
     double distance(int i,int j){
         double result=999;
@@ -112,15 +173,16 @@ final class Board {
     Board(int[] pixels){
         this.pixels=pixels;top=locate();
         if(top<0)return;
-        for(int i=0;i<63;i++){
-            classify(i);
-            // Bottom row reward bubbles, mystery boxes and keys are never dragged.
-            if(i>=56)open[i]=false;
-        }
-        for(int i=0;i<56;i++)if(open[i])for(int j=i+1;j<56;j++){
-            if(!open[j] || timed[i]&&timed[j] || Math.abs(ink[i]-ink[j])>145)continue;
-            double diff=distance(i,j);
-            paired[i][j]=diff<(timed[i]||timed[j]?26:17);
+        for(int i=0;i<N;i++){classify(i);if(open[i])summarize(i);}
+        findPairs(false);
+        if(from<0)findPairs(true);
+    }
+    void findPairs(boolean precise){
+        for(int i=0;i<N;i++)if(open[i])for(int j=i+1;j<N;j++){
+            if(!open[j] || timed[i]&&timed[j] || Math.abs(ink[i]-ink[j])>(precise?250:145))continue;
+            if(delta(palette[i],palette[j])>45)continue;
+            double diff=precise?refine(i,j):distance(i,j);
+            paired[i][j]=diff<(precise?18:(timed[i]||timed[j]?26:17));
             if(paired[i][j] && diff<best){
                 best=diff;from=timed[i]?j:i;to=timed[i]?i:j;
             }
@@ -130,12 +192,12 @@ final class Board {
     // pairs. Never reuse a cell touched by the preceding drag.
     boolean confirmIndependent(Board before){
         if(before==null || before.from<0 || top<0 || Math.abs(before.top-top)>3)return false;
-        for(int i=0;i<56;i++){
+        for(int i=0;i<N;i++){
             if(before.used(i) || !open[i] || !before.open[i])continue;
-            for(int j=i+1;j<56;j++){
+            for(int j=i+1;j<N;j++){
                 if(before.used(j) || !open[j] || !before.open[j])continue;
                 if(timed[i]!=before.timed[i] || timed[j]!=before.timed[j] || timed[i]&&timed[j])continue;
-                if(Math.abs(ink[i]-ink[j])>145 || Math.abs(before.ink[i]-before.ink[j])>145)continue;
+
                 if(!paired[i][j] || !before.paired[i][j])continue;
                 if(!still(before,i) || !still(before,j))continue;
                 from=timed[i]?j:i;to=timed[i]?i:j;
@@ -149,7 +211,7 @@ final class Board {
     boolean confirm(Board old){
         if(old==null || old.from<0 || top<0 || Math.abs(top-old.top)>3)return false;
         int i=old.from,j=old.to;
-        if(!open[i] || !open[j] || timed[i] || Math.abs(ink[i]-ink[j])>145)return false;
+        if(!open[i] || !open[j] || timed[i])return false;
         if(!paired[Math.min(i,j)][Math.max(i,j)])return false;
         if(!still(old,i) || !still(old,j))return false;
         from=i;to=j;
@@ -158,7 +220,7 @@ final class Board {
     boolean still(Board old,int i){
         if(difference(old,i)<17)return true;
         // Match a slight vertical bounce without moving the grid's drag points.
-        for(int offset=-6;offset<=6;offset+=3){
+        for(int offset=-9;offset<=9;offset+=3){
             if(offset==0)continue;
             int sum=0;
             for(int x=-27;x<=27;x+=3)for(int y=-27;y<=27;y+=3)

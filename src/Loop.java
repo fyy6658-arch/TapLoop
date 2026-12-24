@@ -30,15 +30,49 @@ public class Loop extends AccessibilityService {
     final float[] rates={.5f,1,2,5};
     final String[] names={"½×","1×","2×","5×"};
     JSONArray taps=new JSONArray();
+    boolean registered;
     BroadcastReceiver lock=new BroadcastReceiver(){
-        public void onReceive(Context c,Intent i){hide();}
+        public void onReceive(Context c,Intent i){
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))hide();
+            else restoreBar();
+        }
     };
+    boolean unlocked(){
+        return getSystemService(PowerManager.class).isInteractive() &&
+            !getSystemService(android.app.KeyguardManager.class).isKeyguardLocked();
+    }
+    void restoreBar(){
+        if(live==this && prefs.getBoolean("toolbar",true) && unlocked())show();
+    }
+    void visible(boolean wanted){
+        prefs.edit().putBoolean("toolbar",wanted).apply();
+        if(wanted)restoreBar();else hide();
+    }
     protected void onServiceConnected(){
-        if(live==this)return;
-        live=this; wm=getSystemService(WindowManager.class);
+        super.onServiceConnected();
+        if(live==this){restoreBar();return;}
+        wm=getSystemService(WindowManager.class);
         prefs=getSharedPreferences("local",0);
-        registerReceiver(lock,new IntentFilter(Intent.ACTION_SCREEN_OFF));
-        load(); show();
+        IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        if(!registered){
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(lock,filter,Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(lock,filter);
+            registered=true;
+        }
+        live=this;
+        load();restoreBar();
+    }
+    void detach(){
+        if(live==this)live=null;
+        if(registered){unregisterReceiver(lock);registered=false;}
+        feedback.removeCallbacksAndMessages(null);
+        hide();
+    }
+    @Override public boolean onUnbind(Intent intent){
+        detach();
+        return super.onUnbind(intent);
     }
     void load(){
         try { taps=new JSONArray(prefs.getString("t","[]")); }
@@ -87,12 +121,12 @@ public class Loop extends AccessibilityService {
     }
     public void onInterrupt(){if(mode!=0){stop();tip("系统中断，请重试");}}
     public void onDestroy(){
-        if(live==this){hide();unregisterReceiver(lock);live=null;}
+        detach();
         super.onDestroy();
     }
     public void onConfigurationChanged(Configuration c){
         super.onConfigurationChanged(c);
-        if(bar!=null){hide();show();}
+        if(bar!=null){hide();restoreBar();}
     }
     final Handler feedback=new Handler(Looper.getMainLooper());
     void tip(String s){
@@ -170,8 +204,9 @@ public class Loop extends AccessibilityService {
             if(now>confirm){confirm=now+2200;tip("再点一次清除记录");return;}
             prefs.edit().remove("t").remove("p").remove("s").remove("next").apply();load();render();confirm=0;
         });
-        button("×",32,v->hide()).setTextSize(23);
-        wm.addView(bar,pos);render();
+        button("×",32,v->visible(false)).setTextSize(23);
+        try{wm.addView(bar,pos);render();}
+        catch(WindowManager.BadTokenException gone){bar=null;}
     }
     void render(){
         if(bar==null)return;
@@ -191,7 +226,13 @@ public class Loop extends AccessibilityService {
         if(mode==3)rec.setText("识别中");
         clear.setAlpha(mode==0?1:.35f);speed.setText(names[rate]);
     }
-    void hide(){stop();if(bar!=null){wm.removeViewImmediate(bar);bar=null;}}
+    void removeOverlay(View view){
+        try{wm.removeViewImmediate(view);}catch(IllegalArgumentException alreadyRemoved){}
+    }
+    void hide(){
+        stop();
+        if(bar!=null){removeOverlay(bar);bar=null;}
+    }
     void finishRecording(){
         if(mode==1 && taps.length()>0){
             prefs.edit().putString("t",taps.toString()).putString("s",screen)
@@ -206,7 +247,7 @@ public class Loop extends AccessibilityService {
             cursor.pause();
             prefs.edit().putInt("next",cursor.next).apply();
         }
-        if(layer!=null){wm.removeViewImmediate(layer);layer=null;}
+        if(layer!=null){removeOverlay(layer);layer=null;}
         if(mode==1){
             cursor.reset();
             load(); // Unfinished or empty recordings leave the previous sequence intact.
