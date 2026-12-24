@@ -1,1 +1,1 @@
-<resources><string name="info">在你主动录制时记下点击位置和间隔，按播放键循环模拟点击。通过窗口切换事件尝试在离开游戏时停止。仅本机保存，不读取窗口内容。</string></resources>
+<resources><string name="info">在你主动录制时记下点击位置和间隔，按播放键循环模拟点击。启用获取窗口内容权限，仅检查窗口根节点所属应用，防止误点其他应用。数据仅本机保存。</string></resources>

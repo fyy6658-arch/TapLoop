@@ -6,7 +6,7 @@ import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.view.*;
-import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.*;
 import android.widget.*;
 import org.json.JSONArray;
 import static android.view.WindowManager.LayoutParams.*;
@@ -50,14 +50,37 @@ public class Loop extends AccessibilityService {
         Point p=new Point(); Display d=wm.getDefaultDisplay(); d.getRealSize(p);
         return p.x+"x"+p.y+"/"+d.getRotation();
     }
+    // The last window event may be from a transient system panel. Only
+    // consult the focused window's package, never traverse its content.
+    String foreground(){
+        try {
+            for(AccessibilityWindowInfo w:getWindows()){
+                if(!w.isFocused() || w.getType()==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)continue;
+                if(w.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION)return "";
+                AccessibilityNodeInfo root=w.getRoot();
+                if(root==null)return "";
+                CharSequence name=root.getPackageName();
+                root.recycle();
+                return name==null?"":name.toString();
+            }
+            AccessibilityNodeInfo root=getRootInActiveWindow();
+            if(root==null)return "";
+            CharSequence name=root.getPackageName();
+            root.recycle();
+            return name==null?"":name.toString();
+        }catch(RuntimeException unavailable){return "";}
+    }
     public void onAccessibilityEvent(AccessibilityEvent e){
         if(e.getPackageName()==null)return;
         String next=e.getPackageName().toString();
         if(next.equals(getPackageName()) && !Home.class.getName().contentEquals(String.valueOf(e.getClassName())))return;
-        current=next;
-        if(mode!=0 && !target.equals(next)) stop();
+        if(mode==0)return;
+        if(!target.equals(next)){
+            current=foreground();
+            if(!target.equals(current)){stop();tip("前台已变，请切回游戏");}
+        }
     }
-    public void onInterrupt(){stop();}
+    public void onInterrupt(){if(mode!=0){stop();tip("系统中断，请重试");}}
     public void onDestroy(){
         if(live==this){hide();unregisterReceiver(lock);live=null;}
         super.onDestroy();
@@ -66,7 +89,14 @@ public class Loop extends AccessibilityService {
         super.onConfigurationChanged(c);
         if(bar!=null){hide();show();}
     }
-    void tip(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    final Handler feedback=new Handler(Looper.getMainLooper());
+    void tip(String s){
+        if(bar==null)return;
+        feedback.removeCallbacksAndMessages(null);
+        rec.setText(s);rec.setTextSize(11);rec.setSingleLine(false);rec.setMaxLines(2);
+        rec.setAlpha(1);rec.setTextColor(0xffffd597);
+        feedback.postDelayed(this::render,3500);
+    }
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView button(String title,int w,View.OnClickListener action){
         TextView t=new TextView(this); t.setGravity(Gravity.CENTER);
@@ -95,16 +125,26 @@ public class Loop extends AccessibilityService {
             }return true;
         });
         rec=button("",72,v->{if(mode==1)finishRecording();else if(mode==0)record();});
-        play=button("",58,v->{if(mode==2)stop();else if(mode==0)begin();});
+        play=button("",62,v->{if(mode==2)stop();else if(mode==0)begin();else tip("请先完成录制");});
         // Pause on touch-down, before another injected gesture can cancel the button click.
         play.setOnTouchListener(new View.OnTouchListener(){
-            boolean consumed;
+            boolean armed;
             public boolean onTouch(View v,MotionEvent e){
-                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
-                    consumed=mode==2;
-                    if(consumed)stop();
+                switch(e.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN:
+                        armed=mode!=2;
+                        if(!armed)stop();
+                        v.setBackgroundColor(0x445ef0d0);
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        v.setBackgroundColor(0);
+                        if(armed && e.getX()>=0 && e.getX()<v.getWidth() && e.getY()>=0 && e.getY()<v.getHeight())v.performClick();
+                        armed=false;
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                        armed=false;v.setBackgroundColor(0);break;
                 }
-                return consumed;
+                return true;
             }
         });
         speed=button("",44,v->{rate=(rate+1)%4;prefs.edit().putInt("r",rate).apply();render();});
@@ -119,6 +159,8 @@ public class Loop extends AccessibilityService {
     }
     void render(){
         if(bar==null)return;
+        feedback.removeCallbacksAndMessages(null);
+        rec.setSingleLine(true);
         rec.setText(mode==1?"完成 "+taps.length():taps.length()==0?"录制":"重录 "+taps.length());
         rec.setTextSize(taps.length()>=100?12:14);
         rec.setTextColor(mode==1?0xffffad9c:0xffffffff);
@@ -148,6 +190,7 @@ public class Loop extends AccessibilityService {
         mode=0;render();
     }
     void record(){
+        current=foreground();
         if(current.isEmpty()||current.equals(getPackageName())){tip("请先切换到游戏");return;}
         confirm=0;cursor.reset();mode=1;target=current;screen=geometry();taps=new JSONArray();last=0;
         layer=new View(this);
@@ -173,28 +216,45 @@ public class Loop extends AccessibilityService {
     void begin(){
         confirm=0;load();
         if(taps.length()==0){tip("请先录制");return;}
-        if(!target.equals(current)){tip("请切回录制时的应用");return;}
-        if(!screen.equals(geometry())){tip("请恢复录制时的屏幕方向和分辨率");return;}
-        cursor.start();mode=2;render();main.postDelayed(()->send(cursor.next),250);
+
+        if(!screen.equals(geometry())){tip("请恢复原屏幕方向");return;}
+        cursor.start();mode=2;render();
+        main.postDelayed(()->verifyAndSend(cursor.generation,0),180);
+    }
+    void verifyAndSend(int token,int attempt){
+        if(mode!=2 || token!=cursor.generation)return;
+        current=foreground();
+        if(cursor.matches(target,current)){send(cursor.next);return;}
+        if(attempt<2){
+            main.postDelayed(()->verifyAndSend(token,attempt+1),180);
+        }else{
+            stop();tip(current.isEmpty()?"未识别前台":"请回原应用");
+        }
     }
     void send(int i){
-        if(mode==0 || !screen.equals(geometry()) || !target.equals(current)){stop();return;}
+        if(mode==0)return;
+        if(!screen.equals(geometry())){stop();tip("屏幕方向变化");return;}
+        if(!cursor.matches(target,current)){stop();tip("请回原应用");return;}
         JSONArray tap=taps.optJSONArray(i);
         int x=tap.optInt(0),y=tap.optInt(1);
         int[] loc=new int[2];bar.getLocationOnScreen(loc);
         if(new Rect(loc[0],loc[1],loc[0]+bar.getWidth(),loc[1]+bar.getHeight()).contains(x,y)){
-            stop();tip("请把工具条移出点击位置");return;
+            stop();tip("工具条挡住点击点");return;
         }
         Path path=new Path();path.moveTo(x,y);
         GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,35)).build();
         int token=cursor.generation;long start=SystemClock.uptimeMillis();
+        Runnable timeout=()->{
+            if(token==cursor.generation){stop();tip("点击超时，请重试");}
+        };
         GestureResultCallback callback=new GestureResultCallback(){
-            public void onCancelled(GestureDescription g){if(cursor.generation!=token)return;
-                if(mode==2){
-                    // Let a simultaneous press on Pause settle before changing the button.
-                    main.postDelayed(()->{if(cursor.generation==token)stop();},180);
-                }else stop();}
+            public void onCancelled(GestureDescription g){
+                main.removeCallbacks(timeout);
+                if(cursor.generation!=token)return;
+                interruptedTap(token);
+            }
             public void onCompleted(GestureDescription g){
+                main.removeCallbacks(timeout);
                 if(cursor.generation!=token)return;
                 if(mode==1){
                     cover.flags&=~FLAG_NOT_TOUCHABLE;wm.updateViewLayout(layer,cover);busy=false;
@@ -207,6 +267,16 @@ public class Loop extends AccessibilityService {
                 }
             }
         };
-        if(!dispatchGesture(g,callback,main)){stop();tip("系统未接受模拟点击");}
+        main.postDelayed(timeout,1800);
+        if(!dispatchGesture(g,callback,main)){
+            main.removeCallbacks(timeout);interruptedTap(token);
+        }
+    }
+    void interruptedTap(int token){
+        if(mode==2 && cursor.retry(token)){
+            main.postDelayed(()->verifyAndSend(token,0),300);
+        }else{
+            stop();tip("点击中断，请重试");
+        }
     }
 }

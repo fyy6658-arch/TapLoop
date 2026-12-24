@@ -40,7 +40,7 @@ public class Home extends Activity {
         line("02    点「播放」开始循环",19,ink);
         line("同一按钮可暂停、继续。重录旁的数字是已保存的点击数。点倍速切换速度。单点默认每 0.5 秒一次，多点按录制节奏重复。",15,soft);
         line("03    使用后点 × 关闭工具条",19,ink);
-        line("无障碍服务用来模拟点击并检测应用切换。仅本机保存最近一组坐标、时间和应用包名。请勿在输入密码或支付时录制。",15,soft);
+        line("无障碍服务需要获取窗口内容权限，仅核对前台应用包名并模拟点击。仅本机保存最近一组坐标、时间和应用包名。请勿在输入密码或支付时录制。",15,soft);
         Button off=new Button(this); off.setText("关闭无障碍服务");
         body.addView(off); off.setOnClickListener(v->{if(Loop.live!=null){Loop.live.hide();Loop.live.disableSelf();} start.postDelayed(this::refresh,500);});
     }
