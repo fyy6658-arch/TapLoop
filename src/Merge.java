@@ -15,9 +15,15 @@ final class Merge {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final MergeTracker tracker=new MergeTracker();
     long lastScan;
-    int errors;
+    int errors,request,dragFailures;
+    long captured;
+    boolean reading;
     volatile boolean closed;
-    final Runnable timeout=()->end("识别超时");
+    final Runnable timeout=()->{
+        if(!active())return;
+        if(reading){request++;recover("识别超时");}
+        else end("拖动超时");
+    };
     Merge(Loop service,String name){
         host=service;game=name;geometry=host.geometry();
     }
@@ -39,44 +45,54 @@ final class Merge {
     }
     void later(int delay){
         if(active())host.main.postAtTime(this::scan,
-            Math.max(SystemClock.uptimeMillis()+delay,lastScan+530));
+            Math.max(SystemClock.uptimeMillis()+delay,lastScan+515));
+    }
+    void recover(String msg){
+        if(!active())return;
+        host.main.removeCallbacks(timeout);
+        tracker.rescan();
+        if(++errors>3){end(msg);return;}
+        host.rec.setText("重识别中");later(280);
     }
     void scan(){
         if(!safe())return;
+        final int token=++request;
+        reading=true;
         lastScan=SystemClock.uptimeMillis();
         host.main.postDelayed(timeout,5000);
         try{
             host.takeScreenshot(Display.DEFAULT_DISPLAY,host.getMainExecutor(),new AccessibilityService.TakeScreenshotCallback(){
                 public void onFailure(int code){
-                    if(!active())return;
-                    host.main.removeCallbacks(timeout);
-                    if(code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && errors++<3)later(580);
+                    if(!active() || token!=request)return;
+                    if(code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ||
+                        code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR)recover("截屏失败 "+code);
                     else end("截屏失败 "+code);
                 }
                 public void onSuccess(AccessibilityService.ScreenshotResult shot){
                     HardwareBuffer buffer=shot.getHardwareBuffer();
-                    if(!active()){buffer.close();return;}
-                    worker.execute(()->read(buffer,shot.getColorSpace()));
+                    if(!active() || token!=request){buffer.close();return;}
+                    captured=SystemClock.uptimeMillis();
+                    worker.execute(()->read(buffer,shot.getColorSpace(),token));
                 }
             });
         }catch(RuntimeException ex){end("无法截屏");}
     }
-    void read(HardwareBuffer buffer,ColorSpace color){
+    void read(HardwareBuffer buffer,ColorSpace color,int token){
         Bitmap hardware=null,soft=null,scaled=null;
         try{
             hardware=Bitmap.wrapHardwareBuffer(buffer,color);
             if(hardware==null)throw new IllegalStateException();
             int w=hardware.getWidth(),h=hardware.getHeight();
             int height=Math.round(h*(float)Board.W/w);
-            if(height<1130 || height>2100){host.main.post(()->end("请竖屏游戏"));return;}
+            if(height<1130 || height>2100){host.main.post(()->{if(token==request)end("请竖屏游戏");});return;}
             soft=hardware.copy(Bitmap.Config.ARGB_8888,false);
             scaled=Bitmap.createScaledBitmap(soft,Board.W,height,true);
             int[] pixels=new int[Board.W*height];
             scaled.getPixels(pixels,0,Board.W,0,0,Board.W,height);
             if(closed)return;
             Board board=new Board(pixels);
-            host.main.post(()->inspect(board,w,h));
-        }catch(RuntimeException ex){host.main.post(()->end("识别失败"));}
+            host.main.post(()->{if(token==request)inspect(board,w,h);});
+        }catch(RuntimeException ex){host.main.post(()->{if(token==request)recover("识别失败");});}
         finally{
             if(scaled!=null && scaled!=soft)scaled.recycle();
             if(soft!=null)soft.recycle();
@@ -87,7 +103,8 @@ final class Merge {
     void inspect(Board b,int w,int h){
         if(!active())return;
         host.main.removeCallbacks(timeout);
-        errors=0;
+        if(SystemClock.uptimeMillis()-captured>450){recover("画面延迟");return;}
+        reading=false;errors=0;
         if(!safe())return;
         Point real=new Point();host.wm.getDefaultDisplay().getRealSize(real);
         if(w!=real.x || h!=real.y){end("请全屏游戏");return;}
@@ -105,23 +122,55 @@ final class Merge {
             case DRAG: host.rec.setText("合成中");break;
             default: return;
         }
+        drag(b,w,h,false);
+    }
+    void drag(Board b,int w,int h,boolean extra){
         if(!safe())return;
-        float k=w/(float)Board.W;
+        if(SystemClock.uptimeMillis()-captured>450){tracker.rescan();later(40);return;}
+        int i=extra?b.extraFrom:b.from,j=extra?b.extraTo:b.to;
+        int x=b.screenX(j,w),y=b.screenY(j,h);
         Path p=new Path();
-        p.moveTo(k*Board.x(b.from),k*b.y(b.from));
-        p.lineTo(k*Board.x(b.to),k*b.y(b.to));
-        int cells=Math.max(Math.abs(b.from%7-b.to%7),Math.abs(b.from/7-b.to/7));
-        int duration=90+5*cells;
-        GestureDescription gesture=new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(p,0,duration)).build();
-        host.main.postDelayed(timeout,3000);
-        if(!host.dispatchGesture(gesture,new AccessibilityService.GestureResultCallback(){
-            public void onCancelled(GestureDescription g){end("拖动中断");}
-            public void onCompleted(GestureDescription g){
-                if(!active())return;
+        p.moveTo(b.screenX(i,w),b.screenY(i,h));
+        p.lineTo(x,y);
+        int duration=68+10*Board.gap(i,j)+(tracker.failures>0?40:0);
+        GestureDescription.StrokeDescription move=new GestureDescription.StrokeDescription(p,0,duration,true);
+        host.main.postDelayed(timeout,1800);
+        send(move,()->{
+            // Keep the same pointer down inside the target cell for multiple frames.
+            Path hold=new Path();hold.moveTo(x,y);hold.lineTo(x+1,y);
+            send(move.continueStroke(hold,0,tracker.failures>0?75:45,false),()->{
                 host.main.removeCallbacks(timeout);
-                tracker.dragged(b);later(175);
-            }
-        },host.main))end("拖动失败");
+                dragFailures=0;
+                if(!extra && b.extraFrom>=0 && SystemClock.uptimeMillis()-captured<310){
+                    host.main.postDelayed(()->{
+                        if(!safe())return;
+                        int[] xy=new int[2];host.bar.getLocationOnScreen(xy);
+                        if(SystemClock.uptimeMillis()-captured<365 &&
+                            (xy[1]+host.bar.getHeight()<b.top*w/Board.W || xy[1]>(b.top+864)*w/Board.W)){
+                            drag(b,w,h,true);
+                        }else finishSingle(b);
+                    },45);
+                }else if(!extra)finishSingle(b);
+                else {tracker.dragged(b);later(130);}
+            });
+        });
+    }
+    void finishSingle(Board b){
+        b.extraFrom=b.extraTo=-1;tracker.dragged(b);later(135);
+    }
+    void send(GestureDescription.StrokeDescription stroke,Runnable next){
+        if(!active())return;
+        GestureDescription g=new GestureDescription.Builder().addStroke(stroke).build();
+        boolean accepted=host.dispatchGesture(g,new AccessibilityService.GestureResultCallback(){
+            public void onCancelled(GestureDescription ignored){cancelled();}
+            public void onCompleted(GestureDescription ignored){if(active())next.run();}
+        },host.main);
+        if(!accepted)cancelled();
+    }
+    void cancelled(){
+        if(!active())return;
+        host.main.removeCallbacks(timeout);
+        if(++dragFailures>2){end("拖动中断");return;}
+        tracker.rescan();host.rec.setText("重识别中");later(250);
     }
 }

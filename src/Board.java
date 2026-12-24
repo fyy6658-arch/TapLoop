@@ -9,6 +9,35 @@ final class Board {
     final boolean[] open=new boolean[63], timed=new boolean[63];
     final int[] ink=new int[63];
     int from=-1,to=-1;
+    int extraFrom=-1,extraTo=-1;
+    // Use the actual scaled height, including rounding, for the vertical axis.
+    int screenX(int n,int width){return Math.round((x(n)+0.5f)*width/W-0.5f);}
+    int screenY(int n,int height){return Math.round((y(n)+0.5f)*height/(pixels.length/W)-0.5f);}
+    static int gap(int a,int b){
+        return Math.max(Math.abs(a%7-b%7),Math.abs(a/7-b/7));
+    }
+    boolean used(int n){return n==from || n==to || n==extraFrom || n==extraTo;}
+    void exclude(int i,int j){
+        if(i<0 || j<0)return;
+        paired[Math.min(i,j)][Math.max(i,j)]=false;
+        if(!((from==i && to==j)||(from==j && to==i)))return;
+        from=to=-1;
+        for(int a=0;a<56;a++)for(int c=a+1;c<56;c++)if(paired[a][c]){
+            from=timed[a]?c:a;to=timed[a]?a:c;return;
+        }
+    }
+    // Only batch a second, visually steady pair in a separate region.
+    void planExtra(Board old){
+        extraFrom=extraTo=-1;
+        if(old==null || from<0 || difference(old,from)>10 || difference(old,to)>10 || timed[to] || gap(from,to)>3 || Math.abs(old.top-top)>1)return;
+        for(int i=0;i<56;i++)for(int j=i+1;j<56;j++){
+            if(!paired[i][j] || !old.paired[i][j] || gap(i,j)>3)continue;
+            if(timed[i]||timed[j]||old.timed[i]||old.timed[j])continue;
+            if(gap(i,from)<2||gap(i,to)<2||gap(j,from)<2||gap(j,to)<2)continue;
+            if(difference(old,i)>8||difference(old,j)>8||distance(i,j)>12)continue;
+            extraFrom=i;extraTo=j;return;
+        }
+    }
     double best=Double.MAX_VALUE;
     static int x(int n){return 68+(n%7)*96;}
     int y(int n){return top+48+(n/7)*96;}
@@ -102,9 +131,9 @@ final class Board {
     boolean confirmIndependent(Board before){
         if(before==null || before.from<0 || top<0 || Math.abs(before.top-top)>3)return false;
         for(int i=0;i<56;i++){
-            if(i==before.from || i==before.to || !open[i] || !before.open[i])continue;
+            if(before.used(i) || !open[i] || !before.open[i])continue;
             for(int j=i+1;j<56;j++){
-                if(j==before.from || j==before.to || !open[j] || !before.open[j])continue;
+                if(before.used(j) || !open[j] || !before.open[j])continue;
                 if(timed[i]!=before.timed[i] || timed[j]!=before.timed[j] || timed[i]&&timed[j])continue;
                 if(Math.abs(ink[i]-ink[j])>145 || Math.abs(before.ink[i]-before.ink[j])>145)continue;
                 if(!paired[i][j] || !before.paired[i][j])continue;
@@ -121,7 +150,7 @@ final class Board {
         if(old==null || old.from<0 || top<0 || Math.abs(top-old.top)>3)return false;
         int i=old.from,j=old.to;
         if(!open[i] || !open[j] || timed[i] || Math.abs(ink[i]-ink[j])>145)return false;
-        if((from!=i || to!=j) && distance(i,j)>=(timed[j]?26:17))return false;
+        if(!paired[Math.min(i,j)][Math.max(i,j)])return false;
         if(!still(old,i) || !still(old,j))return false;
         from=i;to=j;
         return true;
@@ -138,10 +167,14 @@ final class Board {
         }
         return false;
     }
+    boolean changedAt(Board old,int i,int j){
+        if(old==null || i<0 || j<0 || top<0 || Math.abs(old.top-top)>3)return false;
+        return !paired[Math.min(i,j)][Math.max(i,j)] &&
+            difference(old,i)>24 && difference(old,j)>18 &&
+            !still(old,i) && !still(old,j);
+    }
     boolean changedAfter(Board old){
-        return old!=null && old.from>=0 && Math.abs(old.top-top)<=3 &&
-            difference(old,old.from)>24 && difference(old,old.to)>18 &&
-            !(from==old.from && to==old.to);
+        return old!=null && changedAt(old,old.from,old.to);
     }
     boolean samePair(Board old){
         return old!=null && from>=0 && Math.abs(top-old.top)<=3 &&

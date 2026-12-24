@@ -36,8 +36,16 @@ public final class BoardTest {
         assert tracker.inspect(new Board(new int[a.length]))==MergeTracker.Result.RETRY;
         MergeTracker stuck=new MergeTracker();
         stuck.dragged(b);
-        for(int n=0;n<4;n++)assert stuck.inspect(b)==MergeTracker.Result.RETRY;
-        assert stuck.inspect(b)==MergeTracker.Result.UNCHANGED;
+        for(int n=0;n<5;n++)assert stuck.inspect(new Board(a.clone()))==MergeTracker.Result.RETRY;
+        assert stuck.inspect(new Board(a.clone()))==MergeTracker.Result.WAIT;
+        assert stuck.inspect(new Board(a.clone()))==MergeTracker.Result.DRAG;
+        for(int w:new int[]{713,1080,1260,1440}){
+            int h=Math.round(1536f*w/713);
+            for(int i=0;i<56;i++){
+                assert Math.abs(b.screenX(i,w)*713f/w-Board.x(i))<1;
+                assert Math.abs(b.screenY(i,h)*1536f/h-b.y(i))<1;
+            }
+        }
         tile(a,8,0);tile(a,37,0x27bd45);
         Board done=new Board(a);
         assert done.from<0 && done.changedAfter(b);
@@ -45,6 +53,9 @@ public final class BoardTest {
         assert tracker.inspect(done)==MergeTracker.Result.EMPTY && tracker.count==1;
         tile(a,58,0x27bd45);
         assert new Board(a).from<0;
+        int[] missed=a.clone();
+        tile(missed,37,0x1d94ee);tile(missed,9,0x1d94ee);
+        assert !new Board(missed).changedAfter(b);
         int[] multi=a.clone();
         tile(multi,58,0);tile(multi,37,0);
         tile(multi,2,0x1d94ee);tile(multi,3,0x1d94ee);
@@ -54,10 +65,31 @@ public final class BoardTest {
         assert chain.inspect(new Board(multi.clone()))==MergeTracker.Result.WAIT;
         Board first=new Board(multi.clone());
         assert chain.inspect(first)==MergeTracker.Result.DRAG && first.from==2 && first.to==3;
+        assert first.extraFrom==17 && first.extraTo==21;
+        MergeTracker batch=new MergeTracker();
+        batch.dragged(first);
+        int[] both=multi.clone();
+        tile(both,2,0);tile(both,3,0xeb2145);
+        tile(both,17,0);tile(both,21,0x1d94ee);
+        Board next=new Board(both);
+        assert batch.inspect(next)==MergeTracker.Result.DRAG;
+        assert batch.count==2 && next.from==32 && next.to==41;
+        MergeTracker partial=new MergeTracker();
+        partial.dragged(first);
+        int[] one=multi.clone();
+        tile(one,2,0);tile(one,3,0xbd30b0);
+        assert partial.inspect(new Board(one))==MergeTracker.Result.RETRY;
+        assert partial.inspect(new Board(one))==MergeTracker.Result.RETRY;
+        assert partial.inspect(new Board(one))==MergeTracker.Result.WAIT;
+        Board fallback=new Board(one);
+        assert partial.inspect(fallback)==MergeTracker.Result.DRAG;
+        assert fallback.from==32 && fallback.to==41 && partial.count==1;
+        first.extraFrom=first.extraTo=-1;
         chain.dragged(first);
         tile(multi,2,0);tile(multi,3,0xeb2145);
         Board second=new Board(multi.clone());
         assert chain.inspect(second)==MergeTracker.Result.DRAG && second.from==17 && second.to==21;
+        second.extraFrom=second.extraTo=-1;
         chain.dragged(second);
         tile(multi,17,0);tile(multi,21,0x1d94ee);
         Board third=new Board(multi.clone());
