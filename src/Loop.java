@@ -122,7 +122,7 @@ public class Loop extends AccessibilityService {
         if(game.isEmpty() || game.equals(getPackageName())){tip("请打开游戏");return;}
         confirm=0;mode=3;
         session=new Merge(this,game);
-        render();session.later(300);
+        render();session.later(100);
     }
     void show(){
         if(bar!=null)return;

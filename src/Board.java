@@ -94,6 +94,29 @@ final class Board {
             }
         }
     }
+    // A sparkle elsewhere can change which valid pair ranks first. Recheck
+    // the same two cells in the new frame before switching candidates.
+    boolean confirm(Board old){
+        if(old==null || old.from<0 || top<0 || Math.abs(top-old.top)>3)return false;
+        int i=old.from,j=old.to;
+        if(!open[i] || !open[j] || timed[i] || Math.abs(ink[i]-ink[j])>145)return false;
+        if((from!=i || to!=j) && distance(i,j)>=(timed[j]?26:17))return false;
+        if(!still(old,i) || !still(old,j))return false;
+        from=i;to=j;
+        return true;
+    }
+    boolean still(Board old,int i){
+        if(difference(old,i)<17)return true;
+        // Match a slight vertical bounce without moving the grid's drag points.
+        for(int offset=-6;offset<=6;offset+=3){
+            if(offset==0)continue;
+            int sum=0;
+            for(int x=-27;x<=27;x+=3)for(int y=-27;y<=27;y+=3)
+                sum+=delta(cell(i,x,y+offset),old.cell(i,x,y));
+            if(sum<17*361)return true;
+        }
+        return false;
+    }
     boolean changedAfter(Board old){
         return old!=null && old.from>=0 && Math.abs(old.top-top)<=3 &&
             difference(old,old.from)>24 && difference(old,old.to)>18 &&

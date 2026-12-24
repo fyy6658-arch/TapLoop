@@ -19,9 +19,30 @@ public final class BoardTest {
         assert b.from==8 && b.to==37;
         assert b.samePair(new Board(a));
         assert !b.changedAfter(new Board(a));
+        MergeTracker tracker=new MergeTracker();
+        int[] other=a.clone();
+        tile(other,8,0);tile(other,37,0);tile(other,21,0xeb2145);
+        for(int n=0;n<20;n++){
+            assert tracker.inspect(new Board(n%2==0?other:a))!=MergeTracker.Result.DRAG;
+        }
+        int[] bounce=a.clone();
+        for(int i:new int[]{8,37})for(int x=-32;x<=32;x++)for(int y=-32;y<=32;y++){
+            int k=(b.y(i)+y)*713+Board.x(i)+x;
+            bounce[k]=a[k-6*713];
+        }
+        assert tracker.inspect(new Board(bounce))==MergeTracker.Result.DRAG;
+        tracker.dragged(b);
+        assert tracker.inspect(b)==MergeTracker.Result.RETRY;
+        assert tracker.inspect(new Board(new int[a.length]))==MergeTracker.Result.RETRY;
+        MergeTracker stuck=new MergeTracker();
+        stuck.dragged(b);
+        for(int n=0;n<4;n++)assert stuck.inspect(b)==MergeTracker.Result.RETRY;
+        assert stuck.inspect(b)==MergeTracker.Result.UNCHANGED;
         tile(a,8,0);tile(a,37,0x27bd45);
         Board done=new Board(a);
         assert done.from<0 && done.changedAfter(b);
+        for(int n=0;n<3;n++)assert tracker.inspect(done)==MergeTracker.Result.RETRY;
+        assert tracker.inspect(done)==MergeTracker.Result.EMPTY && tracker.count==1;
         tile(a,58,0x27bd45);
         assert new Board(a).from<0;
         System.out.println("Board checks passed");
