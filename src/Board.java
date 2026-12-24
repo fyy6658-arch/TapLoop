@@ -4,6 +4,7 @@ package app.ying.taploop;
 final class Board {
     static final int W=713;
     final int[] pixels;
+    final boolean[][] paired=new boolean[56][56];
     final int top;
     final boolean[] open=new boolean[63], timed=new boolean[63];
     final int[] ink=new int[63];
@@ -64,7 +65,7 @@ final class Board {
     }
     double distance(int i,int j){
         double result=999;
-        for(int sx=-3;sx<=3;sx+=3)for(int sy=-3;sy<=3;sy+=3){
+        for(int sx=-3;sx<=3;sx+=3) shift: for(int sy=-3;sy<=3;sy+=3){
             int sum=0,n=0,big=0;
             for(int u=-32;u<=32;u+=3)for(int v=-32;v<=32;v+=3){
                 if(u*u+v*v>1100)continue;
@@ -72,7 +73,8 @@ final class Board {
                 if(sand(a)&&sand(d))continue;
                 int diff=delta(a,d);
                 sum+=diff;n++;
-                if(diff>48)big++;
+                // At most 22 x 22 samples. This alignment cannot pass the 14% limit.
+                if(diff>48 && ++big*100>484*14)continue shift;
             }
             if(n>=60 && big*100<=n*14)result=Math.min(result,(double)sum/n);
         }
@@ -89,10 +91,29 @@ final class Board {
         for(int i=0;i<56;i++)if(open[i])for(int j=i+1;j<56;j++){
             if(!open[j] || timed[i]&&timed[j] || Math.abs(ink[i]-ink[j])>145)continue;
             double diff=distance(i,j);
-            if(diff<(timed[i]||timed[j]?26:17) && diff<best){
+            paired[i][j]=diff<(timed[i]||timed[j]?26:17);
+            if(paired[i][j] && diff<best){
                 best=diff;from=timed[i]?j:i;to=timed[i]?i:j;
             }
         }
+    }
+    // The result frame is also the second observation for unchanged, unrelated
+    // pairs. Never reuse a cell touched by the preceding drag.
+    boolean confirmIndependent(Board before){
+        if(before==null || before.from<0 || top<0 || Math.abs(before.top-top)>3)return false;
+        for(int i=0;i<56;i++){
+            if(i==before.from || i==before.to || !open[i] || !before.open[i])continue;
+            for(int j=i+1;j<56;j++){
+                if(j==before.from || j==before.to || !open[j] || !before.open[j])continue;
+                if(timed[i]!=before.timed[i] || timed[j]!=before.timed[j] || timed[i]&&timed[j])continue;
+                if(Math.abs(ink[i]-ink[j])>145 || Math.abs(before.ink[i]-before.ink[j])>145)continue;
+                if(!paired[i][j] || !before.paired[i][j])continue;
+                if(!still(before,i) || !still(before,j))continue;
+                from=timed[i]?j:i;to=timed[i]?i:j;
+                return true;
+            }
+        }
+        return false;
     }
     // A sparkle elsewhere can change which valid pair ranks first. Recheck
     // the same two cells in the new frame before switching candidates.

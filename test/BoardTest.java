@@ -45,6 +45,31 @@ public final class BoardTest {
         assert tracker.inspect(done)==MergeTracker.Result.EMPTY && tracker.count==1;
         tile(a,58,0x27bd45);
         assert new Board(a).from<0;
+        int[] multi=a.clone();
+        tile(multi,58,0);tile(multi,37,0);
+        tile(multi,2,0x1d94ee);tile(multi,3,0x1d94ee);
+        tile(multi,21,0xeb2145);
+        tile(multi,32,0x27bd45);tile(multi,41,0x27bd45);
+        MergeTracker chain=new MergeTracker();
+        assert chain.inspect(new Board(multi.clone()))==MergeTracker.Result.WAIT;
+        Board first=new Board(multi.clone());
+        assert chain.inspect(first)==MergeTracker.Result.DRAG && first.from==2 && first.to==3;
+        chain.dragged(first);
+        tile(multi,2,0);tile(multi,3,0xeb2145);
+        Board second=new Board(multi.clone());
+        assert chain.inspect(second)==MergeTracker.Result.DRAG && second.from==17 && second.to==21;
+        chain.dragged(second);
+        tile(multi,17,0);tile(multi,21,0x1d94ee);
+        Board third=new Board(multi.clone());
+        assert chain.inspect(third)==MergeTracker.Result.DRAG && third.from==32 && third.to==41;
+        chain.dragged(third);
+        tile(multi,32,0);tile(multi,41,0x1d94ee);
+        assert chain.inspect(new Board(multi.clone()))==MergeTracker.Result.WAIT;
+        assert chain.inspect(new Board(multi.clone()))==MergeTracker.Result.DRAG;
+        MergeTracker shaky=new MergeTracker();
+        shaky.dragged(first);
+        assert shaky.inspect(first)==MergeTracker.Result.RETRY;
+        assert shaky.inspect(second)==MergeTracker.Result.WAIT;
         System.out.println("Board checks passed");
     }
 }

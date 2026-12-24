@@ -110,15 +110,17 @@ final class Merge {
         Path p=new Path();
         p.moveTo(k*Board.x(b.from),k*b.y(b.from));
         p.lineTo(k*Board.x(b.to),k*b.y(b.to));
+        int cells=Math.max(Math.abs(b.from%7-b.to%7),Math.abs(b.from/7-b.to/7));
+        int duration=90+5*cells;
         GestureDescription gesture=new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(p,0,160)).build();
+            .addStroke(new GestureDescription.StrokeDescription(p,0,duration)).build();
         host.main.postDelayed(timeout,3000);
         if(!host.dispatchGesture(gesture,new AccessibilityService.GestureResultCallback(){
             public void onCancelled(GestureDescription g){end("拖动中断");}
             public void onCompleted(GestureDescription g){
                 if(!active())return;
                 host.main.removeCallbacks(timeout);
-                tracker.dragged(b);later(260);
+                tracker.dragged(b);later(175);
             }
         },host.main))end("拖动失败");
     }
