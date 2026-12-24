@@ -21,7 +21,8 @@ public class Loop extends AccessibilityService {
     TextView rec,play,speed,clear;
     SharedPreferences prefs;
     String current="",target="",screen="";
-    int mode,epoch,index,rate=1;
+    final Playback cursor=new Playback();
+    int mode,rate=1;
     long last,confirm;
     float downX,downY;
     boolean busy;
@@ -42,6 +43,7 @@ public class Loop extends AccessibilityService {
         try { taps=new JSONArray(prefs.getString("t","[]")); }
         catch(Exception e){taps=new JSONArray();}
         screen=prefs.getString("s",""); target=prefs.getString("p","");
+        cursor.restore(prefs.getInt("next",-1),taps.length());
         rate=prefs.getInt("r",1);
     }
     String geometry(){
@@ -92,39 +94,62 @@ public class Loop extends AccessibilityService {
                 wm.updateViewLayout(bar,pos);
             }return true;
         });
-        rec=button("",72,v->{if(mode==1)stop();else if(mode==0)record();});
+        rec=button("",72,v->{if(mode==1)finishRecording();else if(mode==0)record();});
         play=button("",58,v->{if(mode==2)stop();else if(mode==0)begin();});
+        // Pause on touch-down, before another injected gesture can cancel the button click.
+        play.setOnTouchListener(new View.OnTouchListener(){
+            boolean consumed;
+            public boolean onTouch(View v,MotionEvent e){
+                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    consumed=mode==2;
+                    if(consumed)stop();
+                }
+                return consumed;
+            }
+        });
         speed=button("",44,v->{rate=(rate+1)%4;prefs.edit().putInt("r",rate).apply();render();});
         clear=button("清除",48,v->{
             if(mode!=0)return;
             long now=SystemClock.uptimeMillis();
             if(now>confirm){confirm=now+2200;tip("再点一次清除记录");return;}
-            prefs.edit().remove("t").remove("p").remove("s").apply();load();render();confirm=0;
+            prefs.edit().remove("t").remove("p").remove("s").remove("next").apply();load();render();confirm=0;
         });
         button("×",38,v->hide()).setTextSize(23);
         wm.addView(bar,pos);render();
     }
     void render(){
         if(bar==null)return;
-        rec.setText(mode==1?"完成 "+taps.length():"录制");
+        rec.setText(mode==1?"完成 "+taps.length():taps.length()==0?"录制":"重录 "+taps.length());
+        rec.setTextSize(taps.length()>=100?12:14);
         rec.setTextColor(mode==1?0xffffad9c:0xffffffff);
-        play.setText(mode==2?"停止":"播放");play.setTextColor(mode==2?0xffffad9c:0xff76f3d6);
+        play.setText(mode==2?"暂停":mode==0&&cursor.paused?"继续":"播放");play.setTextColor(mode==2?0xffffad9c:0xff76f3d6);
         rec.setAlpha(mode==2?.35f:1);play.setAlpha(mode==1||taps.length()==0?.4f:1);
         clear.setAlpha(mode==0?1:.35f);speed.setText(names[rate]);
     }
     void hide(){stop();if(bar!=null){wm.removeViewImmediate(bar);bar=null;}}
+    void finishRecording(){
+        if(mode==1 && taps.length()>0){
+            prefs.edit().putString("t",taps.toString()).putString("s",screen)
+                .putString("p",target).remove("next").apply();
+        }
+        stop();
+    }
     void stop(){
-        epoch++; main.removeCallbacksAndMessages(null);busy=false;
+        main.removeCallbacksAndMessages(null);busy=false;
+        if(mode==2){
+            cursor.pause();
+            prefs.edit().putInt("next",cursor.next).apply();
+        }
         if(layer!=null){wm.removeViewImmediate(layer);layer=null;}
         if(mode==1){
-            if(taps.length()>0)prefs.edit().putString("t",taps.toString()).putString("s",screen).putString("p",target).apply();
-            else load();
+            cursor.reset();
+            load(); // Unfinished or empty recordings leave the previous sequence intact.
         }
         mode=0;render();
     }
     void record(){
         if(current.isEmpty()||current.equals(getPackageName())){tip("请先切换到游戏");return;}
-        mode=1;target=current;screen=geometry();taps=new JSONArray();last=0;
+        confirm=0;cursor.reset();mode=1;target=current;screen=geometry();taps=new JSONArray();last=0;
         layer=new View(this);
         cover=params(-1,-1,FLAG_LAYOUT_IN_SCREEN);
         layer.setOnTouchListener(new View.OnTouchListener(){
@@ -146,10 +171,11 @@ public class Loop extends AccessibilityService {
         wm.removeViewImmediate(bar);wm.addView(layer,cover);wm.addView(bar,pos);render();
     }
     void begin(){
+        confirm=0;load();
         if(taps.length()==0){tip("请先录制");return;}
         if(!target.equals(current)){tip("请切回录制时的应用");return;}
         if(!screen.equals(geometry())){tip("请恢复录制时的屏幕方向和分辨率");return;}
-        mode=2;index=0;render();main.postDelayed(()->send(0),250);
+        cursor.start();mode=2;render();main.postDelayed(()->send(cursor.next),250);
     }
     void send(int i){
         if(mode==0 || !screen.equals(geometry()) || !target.equals(current)){stop();return;}
@@ -161,16 +187,21 @@ public class Loop extends AccessibilityService {
         }
         Path path=new Path();path.moveTo(x,y);
         GestureDescription g=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(path,0,35)).build();
-        int token=epoch;long start=SystemClock.uptimeMillis();
+        int token=cursor.generation;long start=SystemClock.uptimeMillis();
         GestureResultCallback callback=new GestureResultCallback(){
-            public void onCancelled(GestureDescription g){if(epoch==token)stop();}
+            public void onCancelled(GestureDescription g){if(cursor.generation!=token)return;
+                if(mode==2){
+                    // Let a simultaneous press on Pause settle before changing the button.
+                    main.postDelayed(()->{if(cursor.generation==token)stop();},180);
+                }else stop();}
             public void onCompleted(GestureDescription g){
-                if(epoch!=token)return;
+                if(cursor.generation!=token)return;
                 if(mode==1){
                     cover.flags&=~FLAG_NOT_TOUCHABLE;wm.updateViewLayout(layer,cover);busy=false;
-                    if(taps.length()>=1000)stop();
+                    if(taps.length()>=1000)finishRecording();
                 }else if(mode==2){
-                    index=(i+1)%taps.length();
+                    if(!cursor.complete(token,i,taps.length()))return;
+                    int index=cursor.next;
                     long interval=index==0?500:taps.optJSONArray(index).optLong(2);
                     main.postAtTime(()->send(index),Math.max(SystemClock.uptimeMillis()+30,start+Math.round(interval/rates[rate])));
                 }
