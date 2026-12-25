@@ -14,6 +14,11 @@ final class Merge {
     final String game,geometry;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final MergeTracker tracker=new MergeTracker();
+    // The scaled scratch bitmap and the two pixel arrays are reused across
+    // frames instead of being allocated for every screenshot.
+    final BufferPool pool=new BufferPool();
+    final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+    Bitmap small;
     private volatile Board lastBoard;
     long lastScan;
     int errors,request,dragFailures;
@@ -32,6 +37,8 @@ final class Merge {
         closed=true;
         lastBoard=null;
         tracker.clear();
+        pool.clear();
+        small=null;
         worker.shutdown();
     }
     boolean active(){return !closed && host.session==this && host.mode==3;}
@@ -80,24 +87,28 @@ final class Merge {
         }catch(RuntimeException ex){end("无法截屏");}
     }
     void read(HardwareBuffer buffer,ColorSpace color,int token){
-        Bitmap hardware=null,soft=null,scaled=null;
+        Bitmap hardware=null;
         try{
             hardware=Bitmap.wrapHardwareBuffer(buffer,color);
             if(hardware==null)throw new IllegalStateException();
             int w=hardware.getWidth(),h=hardware.getHeight();
             int height=Math.round(h*(float)Board.W/w);
             if(height<1130 || height>2100){host.main.post(()->{if(token==request)end("请竖屏游戏");});return;}
-            soft=hardware.copy(Bitmap.Config.ARGB_8888,false);
-            scaled=Bitmap.createScaledBitmap(soft,Board.W,height,true);
-            int[] pixels=new int[Board.W*height];
-            scaled.getPixels(pixels,0,Board.W,0,0,Board.W,height);
+            if(small==null || small.getHeight()!=height)
+                small=Bitmap.createBitmap(Board.W,height,Bitmap.Config.ARGB_8888);
+            // Scale straight into the scratch bitmap: no full-size copy and no
+            // per-frame bitmap allocation.
+            new Canvas(small).drawBitmap(hardware,new Rect(0,0,w,h),new Rect(0,0,Board.W,height),paint);
+            // Each scan is submitted from the main thread, so the boards listed
+            // here are exactly the ones still held after the previous inspect.
+            int[] pixels=pool.acquire(Board.W*height,lastBoard,tracker.candidate,tracker.previous);
+            small.getPixels(pixels,0,Board.W,0,0,Board.W,height);
             if(closed)return;
             Board board=new Board(pixels,lastBoard);
+            pool.owned(pixels,board);
             host.main.post(()->{if(token==request)inspect(board,w,h);});
         }catch(RuntimeException ex){host.main.post(()->{if(token==request)recover("识别失败");});}
         finally{
-            if(scaled!=null && scaled!=soft)scaled.recycle();
-            if(soft!=null)soft.recycle();
             if(hardware!=null)hardware.recycle();
             buffer.close();
         }
