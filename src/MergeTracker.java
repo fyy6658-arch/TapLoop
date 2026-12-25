@@ -3,12 +3,12 @@ package app.ying.taploop;
 final class MergeTracker {
     enum Result { WAIT, RETRY, DRAG, EMPTY, LOST, UNCHANGED }
     Board candidate,previous;
-    int lost,misses,settling,count,flips;
+    int lost,misses,settling,count;
     boolean interrupted;
     int blockedA=-1,blockedB=-1,blockedC=-1,blockedD=-1;
     int cooldown,failures;
     void clear(){candidate=previous=null;}
-    void dragged(Board b){previous=b;candidate=null;settling=0;interrupted=false;flips=0;}
+    void dragged(Board b){previous=b;candidate=null;settling=0;interrupted=false;}
     void rescan(){candidate=null;interrupted=true;}
     Result inspect(Board b){
         if(b.top<0){
@@ -47,16 +47,11 @@ final class MergeTracker {
             return ++misses>=4?Result.EMPTY:Result.RETRY;
         }
         misses=0;
-        if(b.confirm(candidate)){
+        if(b.confirm(candidate) || b.confirmIndependent(candidate)){
             if(cooldown==0 && failures==0)b.planExtra(candidate);
-            candidate=null;flips=0;return Result.DRAG;
+            candidate=null;return Result.DRAG;
         }
         boolean first=candidate==null;
-        if(!first && ++flips>=5){
-            // A continually changing highest-ranked pair must not starve steady pairs.
-            if(b.confirmIndependent(candidate)){candidate=null;flips=0;return Result.DRAG;}
-            flips=0;
-        }
         candidate=b;
         return first?Result.WAIT:Result.RETRY;
     }

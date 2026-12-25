@@ -4,6 +4,29 @@ package app.ying.taploop;
 final class Board {
     static final int W=713, N=7*9;
     final int[] pixels;
+    // Only keep numeric comparison scores. A previous Board is never retained here.
+    final double[] quick=new double[N*N],fine=new double[N*N];
+    final boolean[] unchanged=new boolean[N];
+    boolean identicalCell(Board old,int i){
+        if(old==null || old.top<0)return false;
+        // Covers classification, edge features and every alignment offset.
+        int a=(y(i)-42)*W+x(i)-40,b=(old.y(i)-42)*W+x(i)-40;
+        for(int row=0;row<89;row++,a+=W,b+=W)
+            for(int k=0;k<81;k++)if(pixels[a+k]!=old.pixels[b+k])return false;
+        return true;
+    }
+    static int[] offsets(int start,int step,int radius2){
+        int[] out=new int[1024];int n=0;
+        // Test the center first, where different objects most often disagree.
+        for(int ring=0;ring<=4;ring++)
+            for(int v=start;v<=32;v+=step)for(int u=start;u<=32;u+=step){
+                int rr=u*u+v*v;
+                if(rr<=radius2 && rr/256==ring)out[n++]=v*W+u;
+            }
+        return java.util.Arrays.copyOf(out,n);
+    }
+    static final int[] FAST=offsets(-32,3,1100),DETAIL=offsets(-32,4,1030);
+    static final int[] SHIFTS={0,-3,3};
     final boolean[][] paired=new boolean[N][N];
     final int top;
     final boolean[] open=new boolean[N], timed=new boolean[N];
@@ -29,12 +52,12 @@ final class Board {
     // Only batch a second, visually steady pair in a separate region.
     void planExtra(Board old){
         extraFrom=extraTo=-1;
-        if(old==null || from<0 || difference(old,from)>10 || difference(old,to)>10 || timed[to] || gap(from,to)>3 || Math.abs(old.top-top)>1)return;
+        if(old==null || from<0 || difference(old,from)>10 || difference(old,to)>10 || timed[to] || Math.abs(old.top-top)>1)return;
         for(int i=0;i<N;i++)for(int j=i+1;j<N;j++){
-            if(!paired[i][j] || !old.paired[i][j] || gap(i,j)>3)continue;
+            if(!paired[i][j] || !old.paired[i][j])continue;
             if(timed[i]||timed[j]||old.timed[i]||old.timed[j])continue;
             if(gap(i,from)<2||gap(i,to)<2||gap(j,from)<2||gap(j,to)<2)continue;
-            if(difference(old,i)>8||difference(old,j)>8||distance(i,j)>12)continue;
+            if(difference(old,i)>8||difference(old,j)>8||quick[i*N+j]>12)continue;
             extraFrom=i;extraTo=j;return;
         }
     }
@@ -128,20 +151,23 @@ final class Board {
     double refine(int i,int j){
         if(delta(palette[i],palette[j])>25)return 999;
         double result=999;
-        for(int sx=-3;sx<=3;sx+=3)for(int sy=-9;sy<=9;sy+=3){
+        int left=y(i)*W+x(i),right=y(j)*W+x(j);
+        for(int sx:SHIFTS) align: for(int sy=-9;sy<=9;sy+=3){
             int n=0,wrong=0,outline=0,error=0,edges=0,agree=0;
-            for(int y=-32;y<=32;y+=4)for(int x=-32;x<=32;x+=4){
-                if(x*x+y*y>1030)continue;
-                int a=cell(i,x,y),z=cell(j,x+sx,y+sy);
+            int other=right+sy*W+sx;
+            for(int offset:DETAIL){
+                int a=pixels[left+offset],z=pixels[other+offset];
                 if((sand(a)&&sand(z))||glint(a)||glint(z))continue;
                 if(sand(a)!=sand(z))outline++;
                 int d=delta(a,z);
                 error+=Math.min(60,d);n++;
                 if(d>40)wrong++;
+                if(wrong*100>DETAIL.length*22 || outline*100>DETAIL.length*17 ||
+                    error>=18*DETAIL.length)continue align;
                 int ax=r(a)+g(a)+b(a),zx=r(z)+g(z)+b(z);
                 for(int dir=0;dir<2;dir++){
-                    int u=x+(dir==0?4:0),v=y+(dir==0?0:4);
-                    int c=cell(i,u,v),e=cell(j,u+sx,v+sy);
+                    int edge=offset+(dir==0?4:4*W);
+                    int c=pixels[left+edge],e=pixels[other+edge];
                     int da=ax-r(c)-g(c)-b(c),dz=zx-r(e)-g(e)-b(e);
                     if(Math.abs(da)>84 || Math.abs(dz)>84){
                         edges++;if(da*dz>0 && Math.min(Math.abs(da),Math.abs(dz))>26)agree++;
@@ -155,33 +181,51 @@ final class Board {
     }
     double distance(int i,int j){
         double result=999;
-        for(int sx=-3;sx<=3;sx+=3) shift: for(int sy=-3;sy<=3;sy+=3){
-            int sum=0,n=0,big=0;
-            for(int u=-32;u<=32;u+=3)for(int v=-32;v<=32;v+=3){
-                if(u*u+v*v>1100)continue;
-                int a=cell(i,u,v),d=cell(j,u+sx,v+sy);
+        int left=y(i)*W+x(i),right=y(j)*W+x(j);
+        for(int sx:SHIFTS) shift: for(int sy:SHIFTS){
+            int sum=0,n=0,big=0,other=right+sy*W+sx;
+            for(int offset:FAST){
+                int a=pixels[left+offset],d=pixels[other+offset];
                 if(sand(a)&&sand(d))continue;
                 int diff=delta(a,d);
                 sum+=diff;n++;
-                // At most 22 x 22 samples. This alignment cannot pass the 14% limit.
-                if(diff>48 && ++big*100>484*14)continue shift;
+                // Even if every remaining sample matched, this shift cannot qualify.
+                if(diff>48 && ++big*100>FAST.length*14)continue shift;
+                if(sum>=26*FAST.length)continue shift;
             }
-            if(n>=60 && big*100<=n*14)result=Math.min(result,(double)sum/n);
+            if(n>=60 && big*100<=n*14){
+                if(sum==0)return 0;
+                result=Math.min(result,(double)sum/n);
+            }
         }
         return result;
     }
-    Board(int[] pixels){
+    Board(int[] pixels){this(pixels,null);}
+    Board(int[] pixels,Board old){
         this.pixels=pixels;top=locate();
         if(top<0)return;
-        for(int i=0;i<N;i++){classify(i);if(open[i])summarize(i);}
-        findPairs(false);
-        if(from<0)findPairs(true);
+        java.util.Arrays.fill(quick,-1);java.util.Arrays.fill(fine,-1);
+        for(int i=0;i<N;i++){
+            if(identicalCell(old,i)){
+                unchanged[i]=true;
+                open[i]=old.open[i];timed[i]=old.timed[i];
+                ink[i]=old.ink[i];palette[i]=old.palette[i];
+            }else{
+                classify(i);if(open[i])summarize(i);
+            }
+        }
+        findPairs(false,old);
+        if(from<0)findPairs(true,old);
     }
-    void findPairs(boolean precise){
+    void findPairs(boolean precise,Board old){
+        double[] scores=precise?fine:quick;
         for(int i=0;i<N;i++)if(open[i])for(int j=i+1;j<N;j++){
             if(!open[j] || timed[i]&&timed[j] || Math.abs(ink[i]-ink[j])>(precise?250:145))continue;
             if(delta(palette[i],palette[j])>45)continue;
-            double diff=precise?refine(i,j):distance(i,j);
+            int key=i*N+j;
+            double diff=unchanged[i] && unchanged[j]?(precise?old.fine:old.quick)[key]:-1;
+            if(diff<0)diff=precise?refine(i,j):distance(i,j);
+            scores[key]=diff;
             paired[i][j]=diff<(precise?18:(timed[i]||timed[j]?26:17));
             if(paired[i][j] && diff<best){
                 best=diff;from=timed[i]?j:i;to=timed[i]?i:j;

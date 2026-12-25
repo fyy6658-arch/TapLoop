@@ -14,6 +14,7 @@ final class Merge {
     final String game,geometry;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final MergeTracker tracker=new MergeTracker();
+    private volatile Board lastBoard;
     long lastScan;
     int errors,request,dragFailures;
     long captured;
@@ -29,6 +30,7 @@ final class Merge {
     }
     void close(){
         closed=true;
+        lastBoard=null;
         tracker.clear();
         worker.shutdown();
     }
@@ -90,7 +92,7 @@ final class Merge {
             int[] pixels=new int[Board.W*height];
             scaled.getPixels(pixels,0,Board.W,0,0,Board.W,height);
             if(closed)return;
-            Board board=new Board(pixels);
+            Board board=new Board(pixels,lastBoard);
             host.main.post(()->{if(token==request)inspect(board,w,h);});
         }catch(RuntimeException ex){host.main.post(()->{if(token==request)recover("识别失败");});}
         finally{
@@ -104,6 +106,7 @@ final class Merge {
         if(!active())return;
         host.main.removeCallbacks(timeout);
         if(SystemClock.uptimeMillis()-captured>450){recover("画面延迟");return;}
+        lastBoard=b;
         reading=false;errors=0;
         if(!safe())return;
         Point real=new Point();host.wm.getDefaultDisplay().getRealSize(real);
