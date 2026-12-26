@@ -2,6 +2,9 @@ package app.ying.taploop;
 
 final class MergeTracker {
     enum Result { WAIT, RETRY, DRAG, EMPTY, LOST, UNCHANGED }
+    final Board.Book book;
+    MergeTracker(){this(new Board.Book());}
+    MergeTracker(Board.Book book){this.book=book;}
     Board candidate,previous;
     int lost,misses,settling,count;
     boolean interrupted;
@@ -40,6 +43,14 @@ final class MergeTracker {
                 if(changed>0)failures=0;
                 if(++failures>=3 && !ready)return Result.UNCHANGED;
             }else failures=0;
+            Board.Preview plan=old.preview;
+            if(!interrupted && changed>0 && plan!=null){
+                for(int k=0;k<old.batch;k++){
+                    int i=old.source(k),j=old.target(k);
+                    if(plan.icons[k]!=null && b.ink[i]<80 && b.open[j] && !b.timed[j] &&
+                        b.changedAt(old,i,j))book.learn(plan.icons[k]);
+                }
+            }
             count+=changed;previous=null;candidate=null;
             if(ready){
                 if(cooldown==0)b.planExtra(old,true);

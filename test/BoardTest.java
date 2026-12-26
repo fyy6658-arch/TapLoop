@@ -35,6 +35,35 @@ public final class BoardTest {
         MergeTracker earrings=new MergeTracker();
         assert earrings.inspect(offset)==MergeTracker.Result.WAIT;
         assert earrings.inspect(new Board(icons,offset))==MergeTracker.Result.DRAG;
+        offset.preview=new Board.Preview(offset,1);
+        assert offset.nextDelay()==130;
+        MergeTracker failed=new MergeTracker();
+        failed.dragged(offset);
+        assert failed.inspect(new Board(icons))==MergeTracker.Result.RETRY;
+        assert failed.book.entries.length==0;
+        earrings.dragged(offset);
+        int[] upgraded=a.clone();
+        tile(upgraded,43,0x27bd45);
+        assert earrings.inspect(new Board(upgraded))==MergeTracker.Result.RETRY;
+        assert earrings.book.entries.length==1;
+        int[] animated=a.clone();
+        for(int id:new int[]{19,43})for(int y=-32;y<=32;y++)for(int x=-32;x<=32;x++){
+            int k=(534+96*(id/7)+y)*Board.W+Board.x(id)+x;
+            animated[k]=icons[k+(id==19?3:-3)*Board.W];
+        }
+        Board retry=new Board(animated);
+        assert !retry.paired[19][43];
+        retry.assist(earrings.book);
+        assert retry.paired[19][43];
+        MergeTracker again=new MergeTracker(earrings.book);
+        assert again.inspect(retry)==MergeTracker.Result.WAIT;
+        Board verified=new Board(animated,retry);
+        verified.assist(again.book);
+        assert again.inspect(verified)==MergeTracker.Result.DRAG;
+        Board lockedIcon=new Board(animated);
+        lockedIcon.open[43]=false;
+        lockedIcon.assist(again.book);
+        assert lockedIcon.from<0;
         int[] distant=a.clone();
         tile(distant,0,0x1d94ee);tile(distant,56,0x1d94ee);
         tile(distant,6,0xeb2145);tile(distant,62,0xeb2145);
@@ -145,6 +174,11 @@ public final class BoardTest {
         assert MergeTracker.slowerInterval(350)==520 && MergeTracker.slowerInterval(990)==1000;
         assert MergeTracker.travel(1)==55 && MergeTracker.travel(8)==105;
         first.batch=2; // Simulate stopping before the third gesture.
+        first.preview=new Board.Preview(first,2);
+        assert first.nextDelay()==65 && first.preview.a==32 && first.preview.b==41;
+        int[] vanished=multi.clone();
+        tile(vanished,32,0);
+        assert !new Board(vanished).confirmIndependent(first);
         MergeTracker batch=new MergeTracker();
         batch.dragged(first);
         int[] both=multi.clone();

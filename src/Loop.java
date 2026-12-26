@@ -21,6 +21,8 @@ public class Loop extends AccessibilityService {
     View layer;
     TextView rec,play,speed,clear,merge;
     Merge session;
+    String iconGame;
+    Board.Book icons;
     SharedPreferences prefs;
     String current="",target="",screen="";
     final Playback cursor=new Playback();

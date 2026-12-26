@@ -172,11 +172,13 @@ final class Board {
     }
     static final int[] LOCAL_OFFSETS={0,-1,1,-2,2};
     double aligned(int i,int j,boolean local){
+        int range=local?2:9;
+        return aligned(i,j,local?LOCAL_OFFSETS:SHIFTS,-range,range,local?1:3,local);
+    }
+    double aligned(int i,int j,int[] xs,int low,int high,int step,boolean local){
         double result=999;
         int left=y(i)*W+x(i),right=y(j)*W+x(j);
-        int[] xs=local?LOCAL_OFFSETS:SHIFTS;
-        int range=local?2:9,step=local?1:3;
-        for(int sx:xs) align: for(int sy=-range;sy<=range;sy+=step){
+        for(int sx:xs) align: for(int sy=low;sy<=high;sy+=step){
             if(local && sx==0 && sy==0)continue;
             int n=0,wrong=0,outline=0,error=0,edges=0,agree=0;
             int other=right+sy*W+sx;
@@ -259,10 +261,105 @@ final class Board {
             }
         }
     }
+    // Sparse color samples only. No Board or pixel buffer retained by the service.
+    static final class Icon {
+        final int color;
+        final int[] samples=new int[81];
+        Icon(Board b,int i){
+            color=b.palette[i];
+            int k=0;
+            for(int y=-24;y<=24;y+=6)for(int x=-24;x<=24;x+=6)
+                samples[k++]=b.cell(i,x,y);
+        }
+        int shift(Board b,int i){
+            if(delta(color,b.palette[i])>18)return -1;
+            int best=12*81,match=-1;
+            for(int dx:LOCAL_OFFSETS) scan: for(int dy=-7;dy<=7;dy++){
+                int k=0,error=0,usable=0;
+                for(int y=-24;y<=24;y+=6)for(int x=-24;x<=24;x+=6){
+                    int a=samples[k++],z=b.cell(i,x+dx,y+dy);
+                    if(glint(a)||glint(z))continue;
+                    usable++;
+                    error+=Math.min(60,delta(a,z));
+                    if(error>=best)continue scan;
+                }
+                if(usable>=64 && error<12*usable){
+                    best=error;match=(dx+2)*15+dy+7;
+                    if(error==0)return match;
+                }
+            }
+            return match;
+        }
+    }
+    static final class Book {
+        volatile Icon[] entries=new Icon[0];
+        void learn(Icon icon){
+            Icon[] old=entries;
+            for(Icon seen:old)if(java.util.Arrays.equals(icon.samples,seen.samples))return;
+            Icon[] next=new Icon[Math.min(32,old.length+1)];
+            System.arraycopy(old,0,next,1,next.length-1);
+            next[0]=icon;entries=next;
+        }
+    }
+    void assist(Book book){
+        if(top<0 || book.entries.length==0)return;
+        boolean[] eligible=new boolean[N];
+        for(int i=0;i<N;i++)if(open[i] && !timed[i]){
+            for(int j=i+1;j<N;j++)if(open[j] && !timed[j] && !paired[i][j] &&
+                delta(palette[i],palette[j])<=25)eligible[i]=eligible[j]=true;
+        }
+        int[] shifts=new int[N];
+        for(Icon icon:book.entries){
+            for(int i=0;i<N;i++){
+                shifts[i]=eligible[i]?icon.shift(this,i):-1;
+                if(shifts[i]<0)continue;
+                for(int j=0;j<i;j++){
+                    if(shifts[j]<0 || paired[j][i] || delta(palette[j],palette[i])>25)continue;
+                    int dx=shifts[i]/15-shifts[j]/15,dy=shifts[i]%15-shifts[j]%15;
+                    // History suggests an alignment only. Verify actual current edges and colors.
+                    if(Math.abs(dy)>12 || aligned(j,i,new int[]{dx},dy,dy,1,false)>=18)continue;
+                    paired[j][i]=true;
+                    if(from<0){from=j;to=i;}
+                }
+            }
+        }
+    }
+    static final class Preview {
+        final Icon[] icons;
+        final int a,b;
+        Preview(Board board,int size){
+            icons=new Icon[size];
+            boolean[] used=new boolean[N];
+            for(int k=0;k<size;k++){
+                int i=board.source(k),j=board.target(k);
+                used[i]=used[j]=true;
+                if(!board.timed[j])icons[k]=new Icon(board,i);
+            }
+            for(int i=0;i<N;i++)if(!used[i])for(int j=i+1;j<N;j++){
+                if(!used[j] && board.paired[i][j] && !board.timed[i] && !board.timed[j]){
+                    a=i;b=j;return;
+                }
+            }
+            a=b=-1;
+        }
+    }
+    volatile Preview preview;
+    int nextDelay(){
+        Preview plan=preview;
+        return plan!=null && plan.a>=0 && plan.icons.length==batch?65:130;
+    }
     // The result frame is also the second observation for unchanged, unrelated
     // pairs. Never reuse a cell touched by the preceding drag.
     boolean confirmIndependent(Board before){
         if(before==null || before.from<0 || top<0 || Math.abs(before.top-top)>3)return false;
+        Preview plan=before.preview;
+        if(plan!=null && plan.icons.length==before.batch && plan.a>=0){
+            int i=plan.a,j=plan.b;
+            if(!before.used(i) && !before.used(j) && paired[i][j] && before.paired[i][j] &&
+               !timed[i] && !timed[j] && still(before,i) && still(before,j)){
+                from=i;to=j;return true;
+            }
+        }
         for(int i=0;i<N;i++){
             if(before.used(i) || !open[i] || !before.open[i])continue;
             for(int j=i+1;j<N;j++){

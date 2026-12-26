@@ -18,7 +18,7 @@ final class Merge {
     final Loop host;
     final String game,geometry;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
-    final MergeTracker tracker=new MergeTracker();
+    final MergeTracker tracker;
     // The scaled scratch bitmap and the two pixel arrays are reused across
     // frames instead of being allocated for every screenshot.
     final BufferPool pool=new BufferPool();
@@ -40,6 +40,10 @@ final class Merge {
     };
     Merge(Loop service,String name){
         host=service;game=name;geometry=host.geometry();
+        if(!game.equals(host.iconGame)){
+            host.iconGame=game;host.icons=new Board.Book();
+        }
+        tracker=new MergeTracker(host.icons);
     }
     void close(){
         closed=true;
@@ -247,6 +251,7 @@ final class Merge {
             }
             if(result.top>=0)checkedMissingBoard=false;
             if(closed || token!=request)return;
+            result.assist(tracker.book);
             final Board board=result;
             pool.owned(pixels,board);
             host.main.post(()->{if(token==request)inspect(board,w,h);});
@@ -279,6 +284,8 @@ final class Merge {
             case DRAG: host.rec.setText("合成中");break;
             default: return;
         }
+        int planned=b.batch;
+        worker.execute(()->{if(!closed)b.preview=new Board.Preview(b,planned);});
         drag(b,w,h,0);
     }
     void drag(Board b,int w,int h,int index){
@@ -311,7 +318,7 @@ final class Merge {
         });
     }
     void finishBatch(Board b,int completed){
-        b.batch=completed;tracker.dragged(b);later(130);
+        b.batch=completed;tracker.dragged(b);later(tracker.cooldown==0 && tracker.failures==0?b.nextDelay():130);
     }
     void send(GestureDescription.StrokeDescription stroke,Runnable next){
         if(!active())return;
