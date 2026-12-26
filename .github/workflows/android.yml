@@ -26,10 +26,11 @@ jobs:
           fi
       - name: Test pause and resume
         run: |
-          javac -d out/test src/Playback.java src/Board.java src/MergeTracker.java src/ToolbarRecovery.java test/*.java
+          javac -d out/test src/Playback.java src/Board.java src/MergeTracker.java src/ToolbarRecovery.java src/BufferPool.java test/*.java
           java -ea -cp out/test app.ying.taploop.ToolbarRecoveryTest
           java -ea -cp out/test app.ying.taploop.BoardTest
           java -ea -cp out/test app.ying.taploop.PlaybackTest
+          java -ea -cp out/test app.ying.taploop.BufferPoolTest
       - name: Sign with permanent TapLoop key
         env:
           TAPLOOP_KEY: ${{ secrets.TAPLOOP_SIGNING_KEY_PKCS8 }}
@@ -53,4 +54,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.4.2-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" TapLoop-1/TapLoop.apk TapLoop-1/TapLoop.crt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+          gh release create "v1.4.3-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" TapLoop-1/TapLoop.apk TapLoop-1/TapLoop.crt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
