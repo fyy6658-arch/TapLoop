@@ -162,10 +162,22 @@ final class Board {
     // Fallback for animation: align silhouettes, local colors and edge directions.
     // Ignore small white highlights and keep badges outside the sampled circle.
     double refine(int i,int j){
-        if(delta(palette[i],palette[j])>25)return 999;
+        int colors=delta(palette[i],palette[j]);
+        if(colors>25)return 999;
+        double coarse=aligned(i,j,false);
+        // Fractional cell pitch can shift fine details by one or two pixels
+        // across the board. Only retry close colors that missed the coarse grid.
+        if(coarse<18 || colors>15)return coarse;
+        return aligned(i,j,true);
+    }
+    static final int[] LOCAL_OFFSETS={0,-1,1,-2,2};
+    double aligned(int i,int j,boolean local){
         double result=999;
         int left=y(i)*W+x(i),right=y(j)*W+x(j);
-        for(int sx:SHIFTS) align: for(int sy=-9;sy<=9;sy+=3){
+        int[] xs=local?LOCAL_OFFSETS:SHIFTS;
+        int range=local?2:9,step=local?1:3;
+        for(int sx:xs) align: for(int sy=-range;sy<=range;sy+=step){
+            if(local && sx==0 && sy==0)continue;
             int n=0,wrong=0,outline=0,error=0,edges=0,agree=0;
             int other=right+sy*W+sx;
             for(int offset:DETAIL){

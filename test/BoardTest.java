@@ -20,6 +20,21 @@ public final class BoardTest {
             Board scan=new Board(grid);
             assert scan.from==0 && scan.to==end && new Board(grid,scan).confirm(scan):end;
         }
+        // Detailed matching icons four rows and columns apart, shifted (-1,+1).
+        int[] icons=a.clone();
+        java.util.Random pattern=new java.util.Random(19);
+        for(int y=-28;y<=28;y++)for(int x=-28;x<=28;x++){
+            if(x*x+y*y>740)continue;
+            int color=pattern.nextBoolean()?0x218bec:0xffbd18;
+            icons[(726+y)*Board.W+Board.x(19)+x]=color;
+            icons[(1110+y+1)*Board.W+Board.x(43)+x-1]=color;
+        }
+        Board offset=new Board(icons);
+        assert offset.distance(19,43)>=17 && offset.aligned(19,43,false)>=18;
+        assert offset.from==19 && offset.to==43;
+        MergeTracker earrings=new MergeTracker();
+        assert earrings.inspect(offset)==MergeTracker.Result.WAIT;
+        assert earrings.inspect(new Board(icons,offset))==MergeTracker.Result.DRAG;
         int[] distant=a.clone();
         tile(distant,0,0x1d94ee);tile(distant,56,0x1d94ee);
         tile(distant,6,0xeb2145);tile(distant,62,0xeb2145);
