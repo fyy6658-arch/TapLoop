@@ -3,6 +3,11 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.*;
 import android.hardware.HardwareBuffer;
+import android.media.Image;
+import android.media.ImageReader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import android.view.Display;
 import android.os.SystemClock;
 import java.util.concurrent.ExecutorService;
@@ -14,9 +19,15 @@ final class Merge {
     final String game,geometry;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final MergeTracker tracker=new MergeTracker();
+    // The scaled scratch bitmap and the two pixel arrays are reused across
+    // frames instead of being allocated for every screenshot.
+    final BufferPool pool=new BufferPool();
+    final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+    Bitmap small;
     private volatile Board lastBoard;
     long lastScan;
-    int errors,request,dragFailures;
+    int errors,dragFailures;
+    volatile int request;
     long captured;
     boolean reading;
     volatile boolean closed;
@@ -32,6 +43,12 @@ final class Merge {
         closed=true;
         lastBoard=null;
         tracker.clear();
+        // Queue cleanup after any in-flight read. Never destroy its surface on the UI thread.
+        worker.execute(()->{
+            releaseGpu();
+            if(small!=null){small.recycle();small=null;}
+            pool.clear();
+        });
         worker.shutdown();
     }
     boolean active(){return !closed && host.session==this && host.mode==3;}
@@ -79,25 +96,156 @@ final class Merge {
             });
         }catch(RuntimeException ex){end("无法截屏");}
     }
-    void read(HardwareBuffer buffer,ColorSpace color,int token){
-        Bitmap hardware=null,soft=null,scaled=null;
+    // Owned by the single scan worker. Never draw a HARDWARE bitmap on a software canvas.
+    private GpuScale gpu;
+    private boolean cpuOnly,checkedMissingBoard;
+    private void releaseGpu(){
+        if(gpu!=null){gpu.close();gpu=null;}
+    }
+    private void software(Bitmap source,int height,int[] pixels){
+        Bitmap copy=source.copy(Bitmap.Config.ARGB_8888,false);
+        if(copy==null)throw new IllegalStateException("Screenshot copy failed");
         try{
+            if(small==null || small.getHeight()!=height){
+                if(small!=null)small.recycle();
+                small=Bitmap.createBitmap(Board.W,height,Bitmap.Config.ARGB_8888);
+            }
+            new Canvas(small).drawBitmap(copy,null,new Rect(0,0,Board.W,height),paint);
+            small.getPixels(pixels,0,Board.W,0,0,Board.W,height);
+        }finally{copy.recycle();}
+    }
+
+    private static final class GpuScale {
+        final int height;
+        final Rect dst;
+        HardwareRenderer renderer;
+        RenderNode node;
+        ImageReader reader;
+        GpuScale(int h){
+            height=h;
+            dst=new Rect(0,0,Board.W,h);
+            try{
+                reader=ImageReader.newInstance(Board.W,h,PixelFormat.RGBA_8888,2,
+                    HardwareBuffer.USAGE_CPU_READ_OFTEN);
+                node=new RenderNode("TapLoop scale");
+                node.setPosition(0,0,Board.W,h);
+                renderer=new HardwareRenderer();
+                renderer.setOpaque(true);
+                renderer.setSurface(reader.getSurface());
+                renderer.setContentRoot(node);
+            }catch(RuntimeException | LinkageError ex){
+                close();throw ex;
+            }
+        }
+        void close(){
+            if(renderer!=null){
+                try{renderer.destroy();}catch(RuntimeException ignored){}
+                renderer=null;
+            }
+            if(node!=null){
+                try{node.discardDisplayList();}catch(RuntimeException ignored){}
+                node=null;
+            }
+            if(reader!=null){
+                try{reader.close();}catch(RuntimeException ignored){}
+                reader=null;
+            }
+        }
+        boolean draw(Bitmap source,Paint paint,int[] out){
+            RecordingCanvas canvas=node.beginRecording();
+            try{
+                canvas.drawBitmap(source,null,dst,paint);
+            }finally{node.endRecording();}
+            try{
+                int result=renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+                if((result & ~HardwareRenderer.SYNC_REDRAW_REQUESTED)!=0)return false;
+                try(Image frame=reader.acquireLatestImage()){
+                    if(frame==null || frame.getFormat()!=PixelFormat.RGBA_8888 ||
+                       frame.getWidth()!=Board.W || frame.getHeight()!=height ||
+                       !dst.equals(frame.getCropRect()))return false;
+                    Image.Plane[] planes=frame.getPlanes();
+                    if(planes.length!=1)return false;
+                    Image.Plane p=planes[0];
+                    return rgba(p.getBuffer(),Board.W,height,p.getRowStride(),p.getPixelStride(),out);
+                }
+            }finally{
+                // Drop the display list's reference before recycling the screenshot.
+                node.discardDisplayList();
+            }
+        }
+    }
+
+    // RGBA byte order is fixed, independent of the device's native int order.
+    // Only opaque screenshots map directly to Bitmap.getPixels() without unpremultiplication.
+    static boolean rgba(ByteBuffer data,int width,int height,int row,int stride,int[] out){
+        if(width<1 || height<1 || stride<4 || (long)width*height>out.length)return false;
+        long span=(long)(width-1)*stride+4;
+        if(row<span || (long)(height-1)*row+span>data.remaining())return false;
+        int start=data.position(),k=0;
+        if(stride==4 && (row&3)==0){
+            IntBuffer words=data.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+            for(int y=0;y<height;y++){
+                words.position(y*(row/4));
+                words.get(out,k,width);
+                int end=k+width;
+                for(;k<end;k++){
+                    int v=out[k];
+                    if((v>>>24)!=255)return false;
+                    out[k]=(v&0xff00ff00)|((v&255)<<16)|((v>>>16)&255);
+                }
+            }
+        }else{
+            for(int y=0;y<height;y++){
+                int pos=start+y*row;
+                for(int x=0;x<width;x++,pos+=stride){
+                    if(data.get(pos+3)!=(byte)255)return false;
+                    out[k++]=0xff000000|((data.get(pos)&255)<<16)|
+                        ((data.get(pos+1)&255)<<8)|(data.get(pos+2)&255);
+                }
+            }
+        }
+        return true;
+    }
+
+    void read(HardwareBuffer buffer,ColorSpace color,int token){
+        Bitmap hardware=null;
+        try{
+            if(closed || token!=request)return;
             hardware=Bitmap.wrapHardwareBuffer(buffer,color);
             if(hardware==null)throw new IllegalStateException();
             int w=hardware.getWidth(),h=hardware.getHeight();
             int height=Math.round(h*(float)Board.W/w);
             if(height<1130 || height>2100){host.main.post(()->{if(token==request)end("请竖屏游戏");});return;}
-            soft=hardware.copy(Bitmap.Config.ARGB_8888,false);
-            scaled=Bitmap.createScaledBitmap(soft,Board.W,height,true);
-            int[] pixels=new int[Board.W*height];
-            scaled.getPixels(pixels,0,Board.W,0,0,Board.W,height);
-            if(closed)return;
-            Board board=new Board(pixels,lastBoard);
+            Board old=lastBoard;
+            int[] pixels=pool.acquire(Board.W*height,old,tracker.candidate,tracker.previous);
+            boolean scaled=false;
+            if(!cpuOnly){
+                try{
+                    if(gpu!=null && gpu.height!=height)releaseGpu();
+                    if(gpu==null)gpu=new GpuScale(height);
+                    scaled=gpu.draw(hardware,paint,pixels);
+                }catch(RuntimeException | LinkageError unsupported){
+                    scaled=false;
+                }
+                if(!scaled){cpuOnly=true;releaseGpu();}
+            }
+            if(closed || token!=request)return;
+            if(!scaled)software(hardware,height,pixels);
+            Board result=new Board(pixels,old);
+            if(scaled && result.top<0 && !checkedMissingBoard){
+                checkedMissingBoard=true;
+                // Blank or color-incompatible GPU frames must not mask a valid board.
+                software(hardware,height,pixels);
+                result=new Board(pixels,old);
+                if(result.top>=0){cpuOnly=true;releaseGpu();}
+            }
+            if(result.top>=0)checkedMissingBoard=false;
+            if(closed || token!=request)return;
+            final Board board=result;
+            pool.owned(pixels,board);
             host.main.post(()->{if(token==request)inspect(board,w,h);});
         }catch(RuntimeException ex){host.main.post(()->{if(token==request)recover("识别失败");});}
         finally{
-            if(scaled!=null && scaled!=soft)scaled.recycle();
-            if(soft!=null)soft.recycle();
             if(hardware!=null)hardware.recycle();
             buffer.close();
         }
