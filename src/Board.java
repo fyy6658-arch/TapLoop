@@ -32,14 +32,25 @@ final class Board {
     final boolean[] open=new boolean[N], timed=new boolean[N];
     final int[] ink=new int[N];
     int from=-1,to=-1;
-    int extraFrom=-1,extraTo=-1;
+    static final int LIMIT=4;
+    final int[] sources=new int[LIMIT],targets=new int[LIMIT];
+    int batch=1;
+    int source(int k){return k==0?from:sources[k];}
+    int target(int k){return k==0?to:targets[k];}
     // Use the actual scaled height, including rounding, for the vertical axis.
     int screenX(int n,int width){return Math.round((x(n)+0.5f)*width/W-0.5f);}
     int screenY(int n,int height){return Math.round((y(n)+0.5f)*height/(pixels.length/W)-0.5f);}
     static int gap(int a,int b){
         return Math.max(Math.abs(a%7-b%7),Math.abs(a/7-b/7));
     }
-    boolean used(int n){return n==from || n==to || n==extraFrom || n==extraTo;}
+    boolean used(int n){
+        for(int k=0;k<batch;k++)if(n==source(k)||n==target(k))return true;
+        return false;
+    }
+    boolean separate(int n){
+        for(int k=0;k<batch;k++)if(gap(n,source(k))<2||gap(n,target(k))<2)return false;
+        return true;
+    }
     void exclude(int i,int j){
         if(i<0 || j<0)return;
         paired[Math.min(i,j)][Math.max(i,j)]=false;
@@ -49,16 +60,18 @@ final class Board {
             from=timed[a]?c:a;to=timed[a]?a:c;return;
         }
     }
-    // Only batch a second, visually steady pair in a separate region.
-    void planExtra(Board old){
-        extraFrom=extraTo=-1;
+    // Keep a one-cell buffer between separate gestures, never within a pair.
+    void planExtra(Board old,boolean afterDrag){
+        batch=1;
         if(old==null || from<0 || difference(old,from)>10 || difference(old,to)>10 || timed[to] || Math.abs(old.top-top)>1)return;
         for(int i=0;i<N;i++)for(int j=i+1;j<N;j++){
             if(!paired[i][j] || !old.paired[i][j])continue;
             if(timed[i]||timed[j]||old.timed[i]||old.timed[j])continue;
-            if(gap(i,from)<2||gap(i,to)<2||gap(j,from)<2||gap(j,to)<2)continue;
+            if(afterDrag && (old.used(i)||old.used(j)))continue;
+            if(!separate(i)||!separate(j)||quick[i*N+j]<0)continue;
             if(difference(old,i)>8||difference(old,j)>8||quick[i*N+j]>12)continue;
-            extraFrom=i;extraTo=j;return;
+            sources[batch]=i;targets[batch++]=j;
+            if(batch==LIMIT)return;
         }
     }
     double best=Double.MAX_VALUE;
@@ -215,20 +228,22 @@ final class Board {
             }
         }
         findPairs(false,old);
-        if(from<0)findPairs(true,old);
+        findPairs(true,old);
     }
     void findPairs(boolean precise,Board old){
         double[] scores=precise?fine:quick;
         for(int i=0;i<N;i++)if(open[i])for(int j=i+1;j<N;j++){
-            if(!open[j] || timed[i]&&timed[j] || Math.abs(ink[i]-ink[j])>(precise?250:145))continue;
+            if(paired[i][j] || !open[j] || timed[i]&&timed[j] || Math.abs(ink[i]-ink[j])>(precise?250:145))continue;
             if(delta(palette[i],palette[j])>45)continue;
             int key=i*N+j;
             double diff=unchanged[i] && unchanged[j]?(precise?old.fine:old.quick)[key]:-1;
             if(diff<0)diff=precise?refine(i,j):distance(i,j);
             scores[key]=diff;
             paired[i][j]=diff<(precise?18:(timed[i]||timed[j]?26:17));
-            if(paired[i][j] && diff<best){
-                best=diff;from=timed[i]?j:i;to=timed[i]?i:j;
+            // Preserve quick matches while also indexing bouncing pairs.
+            double rank=precise?26+diff:diff;
+            if(paired[i][j] && rank<best){
+                best=rank;from=timed[i]?j:i;to=timed[i]?i:j;
             }
         }
     }

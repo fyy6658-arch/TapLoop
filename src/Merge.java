@@ -25,6 +25,8 @@ final class Merge {
     final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
     Bitmap small;
     private volatile Board lastBoard;
+    // Main thread only. Remember system throttling across sessions in this process.
+    static int interval=350;
     long lastScan;
     int errors,dragFailures;
     volatile int request;
@@ -64,7 +66,7 @@ final class Merge {
     }
     void later(int delay){
         if(active())host.main.postAtTime(this::scan,
-            Math.max(SystemClock.uptimeMillis()+delay,lastScan+515));
+            Math.max(SystemClock.uptimeMillis()+delay,lastScan+interval));
     }
     void recover(String msg){
         if(!active())return;
@@ -83,8 +85,12 @@ final class Merge {
             host.takeScreenshot(Display.DEFAULT_DISPLAY,host.getMainExecutor(),new AccessibilityService.TakeScreenshotCallback(){
                 public void onFailure(int code){
                     if(!active() || token!=request)return;
-                    if(code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT ||
-                        code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR)recover("截屏失败 "+code);
+                    if(code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT){
+                        interval=MergeTracker.slowerInterval(interval);
+                        host.main.removeCallbacks(timeout);
+                        if(++errors>4){end("截屏频率受限");return;}
+                        later(60);
+                    }else if(code==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR)recover("截屏失败 "+code);
                     else end("截屏失败 "+code);
                 }
                 public void onSuccess(AccessibilityService.ScreenshotResult shot){
@@ -273,17 +279,24 @@ final class Merge {
             case DRAG: host.rec.setText("合成中");break;
             default: return;
         }
-        drag(b,w,h,false);
+        drag(b,w,h,0);
     }
-    void drag(Board b,int w,int h,boolean extra){
+    void drag(Board b,int w,int h,int index){
         if(!safe())return;
-        if(SystemClock.uptimeMillis()-captured>450){tracker.rescan();later(40);return;}
-        int i=extra?b.extraFrom:b.from,j=extra?b.extraTo:b.to;
+        if(index==0 && SystemClock.uptimeMillis()-captured>450){tracker.rescan();later(40);return;}
+        if(index>0){
+            int[] xy=new int[2];host.bar.getLocationOnScreen(xy);
+            if(SystemClock.uptimeMillis()-captured>365+155*(index-1) ||
+                (xy[1]+host.bar.getHeight()>=b.top*w/Board.W && xy[1]<(b.top+864)*w/Board.W)){
+                finishBatch(b,index);return;
+            }
+        }
+        int i=b.source(index),j=b.target(index);
         int x=b.screenX(j,w),y=b.screenY(j,h);
         Path p=new Path();
         p.moveTo(b.screenX(i,w),b.screenY(i,h));
         p.lineTo(x,y);
-        int duration=68+10*Board.gap(i,j)+(tracker.failures>0?40:0);
+        int duration=MergeTracker.travel(Board.gap(i,j))+(tracker.failures>0?40:0);
         GestureDescription.StrokeDescription move=new GestureDescription.StrokeDescription(p,0,duration,true);
         host.main.postDelayed(timeout,1800);
         send(move,()->{
@@ -292,22 +305,13 @@ final class Merge {
             send(move.continueStroke(hold,0,tracker.failures>0?75:45,false),()->{
                 host.main.removeCallbacks(timeout);
                 dragFailures=0;
-                if(!extra && b.extraFrom>=0 && SystemClock.uptimeMillis()-captured<310){
-                    host.main.postDelayed(()->{
-                        if(!safe())return;
-                        int[] xy=new int[2];host.bar.getLocationOnScreen(xy);
-                        if(SystemClock.uptimeMillis()-captured<365 &&
-                            (xy[1]+host.bar.getHeight()<b.top*w/Board.W || xy[1]>(b.top+864)*w/Board.W)){
-                            drag(b,w,h,true);
-                        }else finishSingle(b);
-                    },45);
-                }else if(!extra)finishSingle(b);
-                else {tracker.dragged(b);later(130);}
+                if(index+1<b.batch)host.main.postDelayed(()->drag(b,w,h,index+1),25);
+                else finishBatch(b,index+1);
             });
         });
     }
-    void finishSingle(Board b){
-        b.extraFrom=b.extraTo=-1;tracker.dragged(b);later(135);
+    void finishBatch(Board b,int completed){
+        b.batch=completed;tracker.dragged(b);later(130);
     }
     void send(GestureDescription.StrokeDescription stroke,Runnable next){
         if(!active())return;

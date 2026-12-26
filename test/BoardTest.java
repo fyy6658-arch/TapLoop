@@ -14,6 +14,12 @@ public final class BoardTest {
         Arrays.fill(a,479*713,480*713,0x5b4a3c);
         Arrays.fill(a,1369*713,1370*713,0x795e3d);
         assert new Board(a).from<0;
+        for(int end:new int[]{3,4,5,6,21,28,35,42,49,56,24,32,40,48,62}){
+            int[] grid=a.clone();
+            tile(grid,0,0x1d94ee);tile(grid,end,0x1d94ee);
+            Board scan=new Board(grid);
+            assert scan.from==0 && scan.to==end && new Board(grid,scan).confirm(scan):end;
+        }
         int[] distant=a.clone();
         tile(distant,0,0x1d94ee);tile(distant,56,0x1d94ee);
         tile(distant,6,0xeb2145);tile(distant,62,0xeb2145);
@@ -22,7 +28,7 @@ public final class BoardTest {
         assert two.inspect(far)==MergeTracker.Result.WAIT;
         Board stable=new Board(distant.clone(),far);
         assert two.inspect(stable)==MergeTracker.Result.DRAG;
-        assert stable.from==0 && stable.to==56 && stable.extraFrom==6 && stable.extraTo==62;
+        assert stable.from==0 && stable.to==56 && stable.source(1)==6 && stable.target(1)==62;
         MergeTracker reselect=new MergeTracker();
         assert reselect.inspect(far)==MergeTracker.Result.WAIT;
         tile(distant,0,0);
@@ -89,6 +95,11 @@ public final class BoardTest {
         Board detailed=new Board(jump);
         assert detailed.distance(37,58)>=17;
         assert detailed.paired[37][58];
+        int[] mixed=jump.clone();
+        tile(mixed,0,0x1d94ee);tile(mixed,1,0x1d94ee);
+        Board mix=new Board(mixed);
+        assert mix.paired[0][1] && mix.paired[37][58]:"easy pair hides bouncing pair";
+        assert new Board(mixed,mix).confirmIndependent(mix);
         int[] missed=a.clone();
         tile(missed,37,0x1d94ee);tile(missed,9,0x1d94ee);
         assert !new Board(missed).changedAfter(b);
@@ -101,7 +112,24 @@ public final class BoardTest {
         assert chain.inspect(new Board(multi.clone()))==MergeTracker.Result.WAIT;
         Board first=new Board(multi.clone());
         assert chain.inspect(first)==MergeTracker.Result.DRAG && first.from==2 && first.to==3;
-        assert first.extraFrom==17 && first.extraTo==21;
+        assert first.source(1)==17 && first.target(1)==21;
+        assert first.batch==3 && first.source(2)==32 && first.target(2)==41;
+        int[] four=multi.clone();
+        tile(four,56,0xbd30b0);tile(four,62,0xbd30b0);
+        Board all=new Board(four);
+        all.planExtra(new Board(four),false);
+        assert all.batch==4 && all.used(56) && all.used(62);
+        MergeTracker full=new MergeTracker();
+        full.dragged(all);
+        int[] finished=four.clone();
+        for(int k=0;k<4;k++){
+            tile(finished,all.source(k),0);
+            tile(finished,all.target(k),0x211830);
+        }
+        assert full.inspect(new Board(finished))==MergeTracker.Result.WAIT && full.count==4;
+        assert MergeTracker.slowerInterval(350)==520 && MergeTracker.slowerInterval(990)==1000;
+        assert MergeTracker.travel(1)==55 && MergeTracker.travel(8)==105;
+        first.batch=2; // Simulate stopping before the third gesture.
         MergeTracker batch=new MergeTracker();
         batch.dragged(first);
         int[] both=multi.clone();
@@ -114,18 +142,15 @@ public final class BoardTest {
         partial.dragged(first);
         int[] one=multi.clone();
         tile(one,2,0);tile(one,3,0xbd30b0);
-        assert partial.inspect(new Board(one))==MergeTracker.Result.RETRY;
-        assert partial.inspect(new Board(one))==MergeTracker.Result.RETRY;
-        assert partial.inspect(new Board(one))==MergeTracker.Result.WAIT;
         Board fallback=new Board(one);
         assert partial.inspect(fallback)==MergeTracker.Result.DRAG;
         assert fallback.from==32 && fallback.to==41 && partial.count==1;
-        first.extraFrom=first.extraTo=-1;
+        first.batch=1;
         chain.dragged(first);
         tile(multi,2,0);tile(multi,3,0xeb2145);
         Board second=new Board(multi.clone());
         assert chain.inspect(second)==MergeTracker.Result.DRAG && second.from==17 && second.to==21;
-        second.extraFrom=second.extraTo=-1;
+        second.batch=1;
         chain.dragged(second);
         tile(multi,17,0);tile(multi,21,0x1d94ee);
         Board third=new Board(multi.clone());

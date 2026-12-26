@@ -5,7 +5,10 @@ final class MergeTracker {
     Board candidate,previous;
     int lost,misses,settling,count;
     boolean interrupted;
-    int blockedA=-1,blockedB=-1,blockedC=-1,blockedD=-1;
+    final int[] blockedFrom=new int[Board.LIMIT],blockedTo=new int[Board.LIMIT];
+    int blocked;
+    static int slowerInterval(int ms){return Math.min(1000,ms+170);}
+    static int travel(int gap){return 55+(gap-1)*50/7;}
     int cooldown,failures;
     void clear(){candidate=previous=null;}
     void dragged(Board b){previous=b;candidate=null;settling=0;interrupted=false;}
@@ -18,28 +21,34 @@ final class MergeTracker {
         lost=0;
         if(previous!=null){
             Board old=previous;
-            boolean first=b.changedAfter(old);
-            boolean second=old.extraFrom<0 || b.changedAt(old,old.extraFrom,old.extraTo);
-            if(!first || !second){
-                if(++settling<3)return Result.RETRY;
-                // Do not blindly repeat a missed drop. Reacquire from fresh frames.
-                if(first)count++;
-                if(second && old.extraFrom>=0)count++;
-                if(++failures>=3)return Result.UNCHANGED;
-                blockedA=first?-1:old.from;blockedB=old.to;
-                blockedC=second?-1:old.extraFrom;blockedD=old.extraTo;
-                cooldown=3;previous=null;candidate=null;
-            }else{
-                count+=old.extraFrom>=0?2:1;previous=null;failures=0;
-                if(!interrupted && settling==0 && cooldown==0 && b.confirmIndependent(old)){
-                    b.planExtra(old);
-                    candidate=null;misses=0;return Result.DRAG;
+            int changed=0;
+            for(int k=0;k<old.batch;k++){
+                if(b.changedAt(old,old.source(k),old.target(k)))changed++;
+            }
+            boolean ready=b!=old && !interrupted && settling==0 && cooldown==0 && b.confirmIndependent(old);
+            if(changed<old.batch){
+                // Give animations time only if no independent confirmed move is ready.
+                if(!ready && ++settling<3)return Result.RETRY;
+                blocked=0;
+                for(int k=0;k<old.batch;k++){
+                    int i=old.source(k),j=old.target(k);
+                    if(!b.changedAt(old,i,j)){
+                        blockedFrom[blocked]=i;blockedTo[blocked++]=j;
+                    }
                 }
+                cooldown=3;
+                if(changed>0)failures=0;
+                if(++failures>=3 && !ready)return Result.UNCHANGED;
+            }else failures=0;
+            count+=changed;previous=null;candidate=null;
+            if(ready){
+                if(cooldown==0)b.planExtra(old,true);
+                misses=0;return Result.DRAG;
             }
         }
         if(cooldown>0){
             cooldown--;
-            b.exclude(blockedA,blockedB);b.exclude(blockedC,blockedD);
+            for(int k=0;k<blocked;k++)b.exclude(blockedFrom[k],blockedTo[k]);
             if(b.from<0){candidate=null;return Result.RETRY;}
         }
         if(b.from<0){
@@ -48,7 +57,7 @@ final class MergeTracker {
         }
         misses=0;
         if(b.confirm(candidate) || b.confirmIndependent(candidate)){
-            if(cooldown==0 && failures==0)b.planExtra(candidate);
+            if(cooldown==0 && failures==0)b.planExtra(candidate,false);
             candidate=null;return Result.DRAG;
         }
         boolean first=candidate==null;
