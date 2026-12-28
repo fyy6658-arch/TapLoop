@@ -1,11 +1,14 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ying.taploop" android:versionCode="17" android:versionName="1.4.8">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ying.taploop" android:versionCode="18" android:versionName="1.4.9">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
  <application android:label="点循环" android:allowBackup="false" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.Light.NoActionBar">
   <activity android:name=".Home" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
-  <service android:name=".Loop" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+  <service android:name=".Loop" android:foregroundServiceType="specialUse" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
    <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+   <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keep the user-enabled accessibility gesture toolbar available on demand while switching apps"/>
    <meta-data android:name="android.accessibilityservice" android:resource="@xml/service"/>
   </service>
  </application>

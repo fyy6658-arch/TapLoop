@@ -110,6 +110,34 @@ public class Loop extends AccessibilityService {
         attempts=0;wake.removeCallbacks(checkWindow);
         if(wanted)restoreBar();else hide();
     }
+    boolean foregroundActive;
+    void keepAvailable(boolean wanted){
+        if(foregroundActive==wanted)return;
+        if(!wanted){
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            foregroundActive=false;
+            return;
+        }
+        // Promote only the system-bound service. Never start or re-enable it ourselves.
+        try{
+            String channel="toolbar";
+            android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
+            manager.createNotificationChannel(new android.app.NotificationChannel(channel,
+                "工具条待命",android.app.NotificationManager.IMPORTANCE_LOW));
+            Intent home=new Intent(this,Home.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            android.app.PendingIntent open=android.app.PendingIntent.getActivity(this,0,home,
+                android.app.PendingIntent.FLAG_IMMUTABLE|android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            android.app.Notification note=new android.app.Notification.Builder(this,channel)
+                .setSmallIcon(getApplicationInfo().icon).setContentTitle("点循环 · 服务已连接")
+                .setContentText("点此管理工具条和后台常驻").setContentIntent(open)
+                .setOngoing(true).setShowWhen(false).setOnlyAlertOnce(true).build();
+            startForeground(101,note);
+            foregroundActive=true;
+        }catch(RuntimeException restricted){
+            // Background promotion may be restricted. Home retries while visible.
+            foregroundActive=false;
+        }
+    }
     protected void onServiceConnected(){
         super.onServiceConnected();
         if(live==this){restoreBar();return;}
@@ -125,10 +153,13 @@ public class Loop extends AccessibilityService {
             registered=true;
         }
         live=this;
+        prefs.edit().putBoolean("connectedBefore",true).apply();
+        keepAvailable(prefs.getBoolean("keepAvailable",true));
         load();restoreBar();
     }
     void detach(){
         if(live==this)live=null;
+        keepAvailable(false);
         if(registered){
             unregisterReceiver(lock);
             getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);

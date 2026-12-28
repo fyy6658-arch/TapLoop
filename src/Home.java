@@ -7,13 +7,17 @@ import android.widget.*;
 import android.graphics.drawable.GradientDrawable;
 import android.content.ComponentName;
 import android.net.Uri;
-import android.app.AlertDialog;
+import android.os.SystemClock;
+import android.content.SharedPreferences;
 import android.view.accessibility.AccessibilityManager;
 public class Home extends Activity {
     LinearLayout body;
     Button start,off;
     TextView status;
-    boolean waiting;
+    boolean waiting,known;
+    long since;
+    Loop attempted;
+    SharedPreferences prefs;
     final Runnable refreshTask=this::refresh;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView line(String s,int size,int color){
@@ -24,6 +28,7 @@ public class Home extends Activity {
     }
     protected void onCreate(Bundle b){
         super.onCreate(b);
+        prefs=getSharedPreferences("local",0);
         ScrollView page=new ScrollView(this);
         page.setBackgroundColor(0xfff3f8f7);
         body=new LinearLayout(this); body.setOrientation(1);
@@ -39,12 +44,31 @@ public class Home extends Activity {
         body.addView(start,-1,dp(56));
         status=line("",14,soft);
         start.setOnClickListener(v->{
-            if(Loop.live!=null){openBar();return;}
-            if(enabled()){
-                waiting=true;
-                getSharedPreferences("local",0).edit().putBoolean("toolbar",true).apply();
-                refresh();
-            }else accessibility();
+            ToolbarRecovery.Access state=access();
+            if(state==ToolbarRecovery.Access.CONNECTED){openBar();return;}
+            if(state==ToolbarRecovery.Access.OFF){accessibility();return;}
+            waiting=true;
+            prefs.edit().putBoolean("toolbar",true).apply();
+            refresh();
+        });
+        Switch keep=new Switch(this);
+        keep.setText("后台常驻");keep.setTextSize(17);
+        keep.setChecked(prefs.getBoolean("keepAvailable",true));
+        keep.setOnCheckedChangeListener((button,on)->{
+            prefs.edit().putBoolean("keepAvailable",on).apply();
+            if(Loop.live!=null)Loop.live.keepAvailable(on);
+            refresh();
+        });
+        body.addView(keep,-1,dp(48));
+        line("开启后服务会用常驻通知保持待命。点 × 只隐藏工具条并停止操作，保留无障碍开关。",14,soft);
+        off=new Button(this);
+        off.setText("隐藏工具条并停止操作");
+        body.addView(off);
+        off.setOnClickListener(v->{
+            waiting=false;
+            prefs.edit().putBoolean("toolbar",false).apply();
+            if(Loop.live!=null)Loop.live.visible(false);
+            refresh();
         });
         Button power=new Button(this);power.setText("后台运行与电池设置");
         power.setOnClickListener(v->{
@@ -63,16 +87,10 @@ public class Home extends Activity {
         line("同一按钮可暂停、继续。重录旁的数字是已保存的点击数。点倍速切换速度。单点默认每 0.5 秒一次，多点按录制节奏重复。",15,soft);
         line("03    使用后点 × 关闭工具条",19,ink);
         line("无障碍服务需要获取窗口内容权限，用于核对前台应用并模拟操作。仅本机保存最近一组坐标、时间和应用包名。请勿在输入密码或支付时录制。",15,soft);
-        off=new Button(this);
-        body.addView(off);
-        off.setOnClickListener(v->{
-            if(Loop.live==null){accessibility();return;}
-            new AlertDialog.Builder(this).setTitle("关闭点循环无障碍服务？")
-                .setMessage("仅隐藏工具条请点 ×。关闭服务后，下次需要手动开启。")
-                .setNegativeButton("取消",null).setPositiveButton("关闭服务",(d,n)->{
-                    if(Loop.live!=null)Loop.live.disableSelf();
-                }).show();
-        });
+        Button settings=new Button(this);
+        settings.setText("管理系统无障碍设置");
+        settings.setOnClickListener(v->accessibility());
+        body.addView(settings);
     }
     void accessibility(){startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}
     boolean enabled(){
@@ -92,17 +110,47 @@ public class Home extends Activity {
         if(Loop.live.bar!=null)moveTaskToBack(true);
         else status.setText("正在恢复工具条，请稍后再试。");
     }
+    ToolbarRecovery.Access access(){
+        boolean live=Loop.live!=null;
+        boolean on=live || enabled();
+        if(on)known=true;
+        return ToolbarRecovery.access(live,on,known,SystemClock.elapsedRealtime()-since);
+    }
     void refresh(){
         start.removeCallbacks(refreshTask);
-        boolean connected=Loop.live!=null;
-        boolean on=connected || enabled();
-        if(!on)waiting=false;
+        ToolbarRecovery.Access state=access();
+        boolean connected=state==ToolbarRecovery.Access.CONNECTED;
+        if(connected && attempted!=Loop.live){
+            attempted=Loop.live;
+            attempted.keepAvailable(prefs.getBoolean("keepAvailable",true));
+        }
         if(connected && waiting){openBar();if(Loop.live.bar!=null)return;}
-        start.setText(connected?"显示悬浮工具条":on?"等待连接后显示工具条":"前往无障碍设置 · 启用点循环");
-        status.setText(connected?"无障碍服务已连接":on?(waiting?"正在等待系统重新连接…":"开关已开启，等待系统连接。无需重复授权。"):"无障碍服务未开启");
-        off.setText(connected?"关闭无障碍服务":"查看无障碍设置");
+        if(state==ToolbarRecovery.Access.OFF)waiting=false;
+        boolean showing=connected && Loop.live.bar!=null;
+        off.setVisibility(showing || waiting?android.view.View.VISIBLE:android.view.View.GONE);
+        off.setText(showing?"隐藏工具条并停止操作":"取消等待显示");
+        switch(state){
+            case CONNECTED:
+                start.setText("显示悬浮工具条");
+                status.setText(Loop.live.foregroundActive?"无障碍已连接 · 后台常驻中":
+                    prefs.getBoolean("keepAvailable",true)?"无障碍已连接，系统限制了常驻。请检查后台运行设置。":"无障碍已连接");
+                break;
+            case OFF:
+                start.setText("前往无障碍设置 · 启用点循环");
+                status.setText("系统当前未显示点循环已启用");
+                break;
+            default:
+                start.setText(waiting?"连接后自动显示工具条":"连接后显示工具条");
+                status.setText(state==ToolbarRecovery.Access.STALLED?"开关已开启，系统尚未连接。请检查后台运行与电池设置。":
+                    state==ToolbarRecovery.Access.CHECKING?"正在核对系统开关…":"开关已开启，正在等待系统连接…");
+        }
         start.postDelayed(refreshTask,connected?1800:650);
     }
-    protected void onResume(){super.onResume();refresh();}
+    protected void onResume(){
+        super.onResume();
+        known=prefs.getBoolean("connectedBefore",false) || prefs.contains("toolbar") || prefs.contains("t");
+        since=SystemClock.elapsedRealtime();attempted=null;
+        refresh();
+    }
     protected void onPause(){start.removeCallbacks(refreshTask);waiting=false;super.onPause();}
 }
