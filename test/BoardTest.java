@@ -6,6 +6,33 @@ public final class BoardTest {
             a[(534+96*(i/7)+y)*Board.W+Board.x(i)+x]=color==0?0xeacbab:
                 (x*x+y*y<800?((x+y)%13==0?0xffffff:color):0xeacbab);
     }
+    static void checkProtection(int[] empty){
+        int[] cells=empty.clone();
+        tile(cells,8,0x1d94ee);tile(cells,51,0x1d94ee);
+        Board original=new Board(cells);
+        assert original.paired[8][51];
+        int[] order=cells.clone(),wrapped=cells.clone();
+        for(int y=-47;y<=47;y++)for(int x=-47;x<=47;x++){
+            int k=(original.y(8)+y)*Board.W+Board.x(8)+x;
+            if(x>=0 && ((x<=18 && Math.abs(y-x-19)<=6) ||
+                (x>=18 && Math.abs(y+x*3/4-51)<=6)))order[k]=0x73d7a5;
+            if(x*x+y*y>38*38 && x*x+y*y<45*45)wrapped[k]=0x8dedff;
+        }
+        Board marked=new Board(order,original),bubble=new Board(wrapped,original);
+        assert marked.reserved[8] && !marked.open[8] && !marked.paired[8][51];
+        assert !marked.confirm(original) && new Board(order,marked).reserved[8];
+        assert new Board(cells,marked).paired[8][51];
+        assert bubble.bubble[8] && !bubble.open[8] && bubble.from<0;
+        BubbleFlow flow=new BubbleFlow();
+        assert flow.inspect(bubble)==BubbleFlow.Result.WAIT;
+        assert flow.inspect(bubble)==BubbleFlow.Result.TAP && flow.id==8;
+        for(int i=0;i<4;i++)assert flow.inspect(bubble)==BubbleFlow.Result.WAIT;
+        assert flow.inspect(bubble)==BubbleFlow.Result.STOP;
+        assert BubbleFlow.confirmRow(original)<0;
+        BubbleFlow none=new BubbleFlow();
+        assert none.inspect(marked)==BubbleFlow.Result.WAIT;
+        assert none.inspect(marked)==BubbleFlow.Result.DONE;
+    }
     public static void main(String[] args){
         int[] a=new int[Board.W*1536];
         assert new Board(a).top<0;
@@ -14,6 +41,7 @@ public final class BoardTest {
         Arrays.fill(a,479*713,480*713,0x5b4a3c);
         Arrays.fill(a,1369*713,1370*713,0x795e3d);
         assert new Board(a).from<0;
+        checkProtection(a);
         for(int end:new int[]{3,4,5,6,21,28,35,42,49,56,24,32,40,48,62}){
             int[] grid=a.clone();
             tile(grid,0,0x1d94ee);tile(grid,end,0x1d94ee);

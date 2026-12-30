@@ -10,9 +10,9 @@ final class Board {
     boolean identicalCell(Board old,int i){
         if(old==null || old.top<0)return false;
         // Covers classification, edge features and every alignment offset.
-        int a=(y(i)-42)*W+x(i)-40,b=(old.y(i)-42)*W+x(i)-40;
-        for(int row=0;row<89;row++,a+=W,b+=W)
-            for(int k=0;k<81;k++)if(pixels[a+k]!=old.pixels[b+k])return false;
+        int a=(y(i)-47)*W+x(i)-47,b=(old.y(i)-47)*W+x(i)-47;
+        for(int row=0;row<95;row++,a+=W,b+=W)
+            for(int k=0;k<95;k++)if(pixels[a+k]!=old.pixels[b+k])return false;
         return true;
     }
     static int[] offsets(int start,int step,int radius2){
@@ -30,6 +30,7 @@ final class Board {
     final boolean[][] paired=new boolean[N][N];
     final int top;
     final boolean[] open=new boolean[N], timed=new boolean[N];
+    final boolean[] reserved=new boolean[N],bubble=new boolean[N];
     final int[] ink=new int[N];
     int from=-1,to=-1;
     static final int LIMIT=4;
@@ -112,7 +113,33 @@ final class Board {
         }
         return found;
     }
+    // The order check has a short descending arm and a longer rising one.
+    void detectMarks(int i){
+        int green=0,left=0,right=0;
+        for(int v=12;v<=46;v+=2)for(int u=0;u<=46;u+=2){
+            int c=cell(i,u,v);
+            if(g(c)-r(c)>36 && g(c)-b(c)>15 && b(c)>75 && g(c)>135){
+                green++;
+                if(u<=18 && Math.abs(v-u-19)<=7)left++;
+                if(u>=20 && Math.abs(v+u*3/4-51)<=7)right++;
+            }
+        }
+        reserved[i]=green>=95 && left>=17 && right>=30;
+        int nw=0,ne=0,sw=0,se=0;
+        for(int v=-46;v<=46;v+=2)for(int u=-46;u<=46;u+=2){
+            int rr=u*u+v*v;
+            if(rr<36*36 || rr>=47*47)continue;
+            int c=cell(i,u,v);
+            if(g(c)-r(c)>32 && b(c)-r(c)>43 && g(c)>183 && b(c)>201){
+                if(v<0){if(u<0)nw++;else ne++;}
+                else if(u<0)sw++;else se++;
+            }
+        }
+        bubble[i]=nw>=15 && ne>=15 && sw>=15 && se>=15 && nw+ne+sw+se>=145;
+    }
     void classify(int i){
+        detectMarks(i);
+        if(reserved[i] || bubble[i])return;
         int wood=0,bolt=0,badge=0,detail=0,reward=0,coin=0;
         for(int u=-39;u<=39;u+=2)for(int v=-39;v<=41;v+=2){
             int c=cell(i,u,v);
@@ -228,13 +255,19 @@ final class Board {
         return result;
     }
     Board(int[] pixels){this(pixels,null);}
-    Board(int[] pixels,Board old){
+    Board(int[] pixels,Board old){this(pixels,old,false);}
+    Board(int[] pixels,Board old,boolean marksOnly){
         this.pixels=pixels;top=locate();
         if(top<0)return;
+        if(marksOnly){
+            for(int i=0;i<N;i++)detectMarks(i);
+            return;
+        }
         java.util.Arrays.fill(quick,-1);java.util.Arrays.fill(fine,-1);
         for(int i=0;i<N;i++){
             if(identicalCell(old,i)){
                 unchanged[i]=true;
+                reserved[i]=old.reserved[i];bubble[i]=old.bubble[i];
                 open[i]=old.open[i];timed[i]=old.timed[i];
                 ink[i]=old.ink[i];palette[i]=old.palette[i];
             }else{

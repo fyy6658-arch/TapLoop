@@ -38,7 +38,9 @@ final class Merge {
         if(reading){request++;recover("识别超时");}
         else end("拖动超时");
     };
-    Merge(Loop service,String name){
+    final BubbleFlow bubbles;
+    Merge(Loop service,String name,boolean popping){
+        bubbles=popping?new BubbleFlow():null;
         host=service;game=name;geometry=host.geometry();
         if(!game.equals(host.iconGame)){
             host.iconGame=game;host.icons=new Board.Book();
@@ -241,17 +243,17 @@ final class Merge {
             }
             if(closed || token!=request)return;
             if(!scaled)software(hardware,height,pixels);
-            Board result=new Board(pixels,old);
-            if(scaled && result.top<0 && !checkedMissingBoard){
+            Board result=new Board(pixels,old,bubbles!=null);
+            if(scaled && result.top<0 && !checkedMissingBoard && (bubbles==null || bubbles.top<0)){
                 checkedMissingBoard=true;
                 // Blank or color-incompatible GPU frames must not mask a valid board.
                 software(hardware,height,pixels);
-                result=new Board(pixels,old);
+                result=new Board(pixels,old,bubbles!=null);
                 if(result.top>=0){cpuOnly=true;releaseGpu();}
             }
             if(result.top>=0)checkedMissingBoard=false;
             if(closed || token!=request)return;
-            result.assist(tracker.book);
+            if(bubbles==null)result.assist(tracker.book);
             final Board board=result;
             pool.owned(pixels,board);
             host.main.post(()->{if(token==request)inspect(board,w,h);});
@@ -275,6 +277,12 @@ final class Merge {
         if(b.top>=0 && loc[1]+host.bar.getHeight()>=b.top*w/Board.W && loc[1]<(b.top+864)*w/Board.W){
             end("请上移工具条");return;
         }
+        if(bubbles!=null){
+            if(bubbles.top>=0 && loc[1]+host.bar.getHeight()>=bubbles.top*w/Board.W){
+                end("请上移工具条");return;
+            }
+            popNext(b,w,h);return;
+        }
         switch(tracker.inspect(b)){
             case LOST: end("未识别棋盘");return;
             case EMPTY: end(tracker.count>0?"已合成 "+tracker.count:"无可配对");return;
@@ -287,6 +295,24 @@ final class Merge {
         int planned=b.batch;
         worker.execute(()->{if(!closed)b.preview=new Board.Preview(b,planned);});
         drag(b,w,h,0);
+    }
+    void popNext(Board b,int w,int h){
+        switch(bubbles.inspect(b)){
+            case STOP: end(bubbles.reason);return;
+            case DONE: end(bubbles.count==0?"未发现泡泡":"已破泡 "+bubbles.count);return;
+            case WAIT: host.rec.setText("核对中");later(70);return;
+            case TAP: break;
+        }
+        if(!safe())return;
+        host.rec.setText("破泡 "+(bubbles.count+1));
+        int height=b.pixels.length/Board.W;
+        Path path=new Path();
+        path.moveTo((bubbles.x+0.5f)*w/Board.W-0.5f,(bubbles.y+0.5f)*h/height-0.5f);
+        host.main.postDelayed(timeout,1800);
+        send(new GestureDescription.StrokeDescription(path,0,65),()->{
+            host.main.removeCallbacks(timeout);
+            later(bubbles.step==BubbleFlow.Step.VERIFY?340:180);
+        });
     }
     void drag(Board b,int w,int h,int index){
         if(!safe())return;
@@ -332,6 +358,7 @@ final class Merge {
     void cancelled(){
         if(!active())return;
         host.main.removeCallbacks(timeout);
+        if(bubbles!=null){end("破泡中断");return;}
         if(++dragFailures>2){end("拖动中断");return;}
         tracker.rescan();host.rec.setText("重识别中");later(250);
     }

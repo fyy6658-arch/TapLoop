@@ -26,7 +26,7 @@ jobs:
           fi
       - name: Test pause and resume
         run: |
-          javac -d out/test src/Playback.java src/Board.java src/MergeTracker.java src/ToolbarRecovery.java src/BufferPool.java test/*.java
+          javac -d out/test src/Playback.java src/Board.java src/BubbleFlow.java src/MergeTracker.java src/ToolbarRecovery.java src/BufferPool.java test/*.java
           java -ea -cp out/test app.ying.taploop.ToolbarRecoveryTest
           java -ea -cp out/test app.ying.taploop.BoardTest
           java -ea -cp out/test app.ying.taploop.PlaybackTest
@@ -54,4 +54,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.4.9-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" TapLoop-1/TapLoop.apk TapLoop-1/TapLoop.crt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+          gh release create "v1.5.0-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" TapLoop-1/TapLoop.apk TapLoop-1/TapLoop.crt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes

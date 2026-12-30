@@ -19,7 +19,7 @@ public class Loop extends AccessibilityService {
     WindowManager.LayoutParams pos,cover;
     LinearLayout bar;
     View layer;
-    TextView rec,play,speed,clear,merge;
+    TextView rec,play,speed,clear,merge,pop;
     Merge session;
     String iconGame;
     Board.Book icons;
@@ -244,21 +244,24 @@ public class Loop extends AccessibilityService {
         TextView t=new TextView(this); t.setGravity(Gravity.CENTER);
         t.setTextColor(-1); t.setTextSize(14); t.setText(title);
         t.setSingleLine(); t.setOnClickListener(action);
-        bar.addView(t,dp(w),dp(46));return t;
+        int available=getResources().getDisplayMetrics().widthPixels;
+        int width=Math.min(dp(w),available*w/384);
+        if(!title.isEmpty())t.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        bar.addView(t,width,dp(46));return t;
     }
     WindowManager.LayoutParams params(int w,int h,int flags){
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(w,h,TYPE_ACCESSIBILITY_OVERLAY,
             FLAG_NOT_FOCUSABLE|flags,PixelFormat.TRANSLUCENT);
         p.gravity=Gravity.LEFT|Gravity.TOP;return p;
     }
-    void toggleMerge(){
+    void toggleMerge(boolean bubbles){
         if(mode==3){stop();tip("已停止");return;}
         if(mode!=0){tip("请先停止");return;}
         if(Build.VERSION.SDK_INT<30){tip("需安卓11+");return;}
         String game=foreground();
         if(game.isEmpty() || game.equals(getPackageName())){tip("请打开游戏");return;}
         confirm=0;mode=3;
-        session=new Merge(this,game);
+        session=new Merge(this,game,bubbles);
         render();session.later(100);
     }
     void show(){
@@ -299,7 +302,8 @@ public class Loop extends AccessibilityService {
                 return true;
             }
         });
-        merge=button("合成",54,v->toggleMerge());
+        merge=button("合成",50,v->toggleMerge(false));
+        pop=button("破泡",48,v->toggleMerge(true));
         speed=button("",39,v->{rate=(rate+1)%4;prefs.edit().putInt("r",rate).apply();render();});
         clear=button("清除",48,v->{
             if(mode!=0)return;
@@ -321,9 +325,14 @@ public class Loop extends AccessibilityService {
     void render(){
         if(bar==null)return;
         feedback.removeCallbacksAndMessages(null);
-        merge.setText(mode==3?"停止":"合成");
-        merge.setTextColor(mode==3?0xffffad9c:0xffffd582);
-        merge.setEnabled(mode==0||mode==3);
+        boolean popping=mode==3 && session!=null && session.bubbles!=null;
+        pop.setText(popping?"停止":"破泡");
+        pop.setTextColor(popping?0xffffad9c:0xff91e5ff);
+        pop.setEnabled(mode==0||popping);
+        pop.setAlpha(pop.isEnabled()?1:.35f);
+        merge.setText(mode==3&&!popping?"停止":"合成");
+        merge.setTextColor(mode==3&&!popping?0xffffad9c:0xffffd582);
+        merge.setEnabled(mode==0||mode==3&&!popping);
         merge.setAlpha(merge.isEnabled()?1:.35f);
         play.setEnabled(mode!=3);rec.setEnabled(mode!=3);
         speed.setEnabled(mode!=3);speed.setAlpha(mode==3?.35f:1);
